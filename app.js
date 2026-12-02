@@ -21,6 +21,16 @@ const uid = () => globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36)+M
 const clone = value => JSON.parse(JSON.stringify(value));
 const round = n => Math.round(n * 1000) / 1000;
 const number = n => n !== 0 && Math.abs(n)<.001 ? n.toExponential(2) : Number(n).toLocaleString('zh-CN',{maximumFractionDigits:2});
+const shapeNames={rect:'矩形',triangle:'三角形',circle:'圆形',polygon:'多边形'};
+const shapeOf=type=>type.shape??'rect';
+function shapeFields(type){
+  const shape=shapeOf(type);
+  return {
+    ...(type.shape===undefined ? {} : {shape}),
+    ...(shape==='triangle' ? {variant:type.variant} : {}),
+    ...(shape==='polygon' ? {points:type.points.map(point=>({...point}))} : {})
+  };
+}
 const colors = ['#b3c9fc','#a2e5d0','#fbd2a4','#d5c0fa','#f5bcca','#f3df94','#a6dbe9','#536682'];
 const defaultFixtures = [
   {id:'shelf',name:'三层架',width:1200,depth:450,color:colors[0]},
@@ -39,10 +49,10 @@ function rectangle(width,length){
   return [{x:0,y:0},{x:width,y:0},{x:width,y:length},{x:0,y:length}];
 }
 function createPlan(name,points,kind){
-  return {id:uid(),name,points,kind,fixtures:[],grid:true,snap:true,step:100,...(kind==='polygon' ? {showAngles:true} : {})};
+  return {id:uid(),name,points,kind,fixtures:[],grid:true,snap:true,step:100,showGaps:false,...(kind==='polygon' ? {showAngles:true} : {})};
 }
 function fixture(type,x,y,rotation=0){
-  return {id:uid(),name:type.name,width:type.width,depth:type.depth,color:type.color,x,y,rotation};
+  return {id:uid(),name:type.name,width:type.width,depth:type.depth,color:type.color,...shapeFields(type),x,y,rotation};
 }
 function initialState(){
   const sample = createPlan('示例卖场',rectangle(14000,9000),'rect');
@@ -203,14 +213,61 @@ function validPolygon(points){
     });
   });
 }
-function fixtureExtents(f){
-  const angle=f.rotation*Math.PI/180;
-  const cos=Math.abs(Math.cos(angle)), sin=Math.abs(Math.sin(angle));
-  return {x:(f.width*cos+f.depth*sin)/2,y:(f.width*sin+f.depth*cos)/2};
+function localOutline(f){
+  const x=f.width/2,y=f.depth/2;
+  switch (shapeOf(f)) {
+    case 'triangle': return [{x:f.variant==='right'?-x:0,y:-y},{x,y},{x:-x,y}];
+    case 'circle': return Array.from({length:64},(_,i)=>{
+      const angle=i*2*Math.PI/64;
+      return {x:x*Math.cos(angle),y:y*Math.sin(angle)};
+    });
+    case 'polygon': return f.points;
+    default: return [{x:-x,y:-y},{x,y:-y},{x,y},{x:-x,y}];
+  }
+}
+function rotateOutline(points,rotation){
+  const angle=radians(rotation),cos=Math.cos(angle),sin=Math.sin(angle);
+  return points.map(({x,y})=>({x:x*cos-y*sin,y:x*sin+y*cos}));
+}
+function fixtureOutline(f){
+  return rotateOutline(localOutline(f),f.rotation).map(({x,y})=>({x:x+f.x,y:y+f.y}));
+}
+function rotatedBounds(f){
+  const angle=radians(f.rotation),cos=Math.abs(Math.cos(angle)),sin=Math.abs(Math.sin(angle));
+  if (shapeOf(f)==='circle') {
+    const x=Math.hypot(f.width*cos,f.depth*sin)/2,y=Math.hypot(f.width*sin,f.depth*cos)/2;
+    return {left:-x,right:x,top:-y,bottom:y};
+  }
+  if (shapeOf(f)==='rect') {
+    const x=(f.width*cos+f.depth*sin)/2,y=(f.width*sin+f.depth*cos)/2;
+    return {left:-x,right:x,top:-y,bottom:y};
+  }
+  return bounds(rotateOutline(localOutline(f),f.rotation));
 }
 function fixtureBounds(f){
-  const {x,y}=fixtureExtents(f);
-  return {left:f.x-x,right:f.x+x,top:f.y-y,bottom:f.y+y};
+  const {left,right,top,bottom}=rotatedBounds(f);
+  return {left:f.x+left,right:f.x+right,top:f.y+top,bottom:f.y+bottom};
+}
+function centeredPolygon(points){
+  const {left,right,top,bottom}=bounds(points);
+  return {width:right-left,depth:bottom-top,
+    points:points.map(({x,y})=>({x:x-(left+right)/2,y:y-(top+bottom)/2}))};
+}
+function regularPolygon(sides,diameter){
+  return Array.from({length:sides},(_,i)=>{
+    const angle=i*2*Math.PI/sides;
+    return {x:diameter*Math.sin(angle)/2,y:-diameter*Math.cos(angle)/2};
+  });
+}
+function resizedShape(f,width,depth){
+  const shape=shapeFields(f);
+  if (shape.points) {
+    shape.points=shape.points.map(({x,y})=>({x:x*(width/f.width),y:y*(depth/f.depth)}));
+  }
+  return {...shape,width,depth};
+}
+function fixtureSize(f){
+  return shapeOf(f)==='circle' && f.width===f.depth ? 'Ø '+number(f.width) : number(f.width)+' × '+number(f.depth);
 }
 function boxCorners(box){
   return [{x:box.left,y:box.top},{x:box.right,y:box.bottom}];
@@ -231,6 +288,8 @@ function world(point){
   return {x:camera.x+point.x/camera.scale,y:camera.y+point.y/camera.scale};
 }
 const snapAxes=['x','y'];
+const axisSides={x:['left','right'],y:['top','bottom']};
+const axisRange=(box,axis)=>axisSides[axis].map(side=>box[side]);
 const crossAxis={x:'y',y:'x'};
 const snapEpsilon=1e-7;
 let snapGuides={};
@@ -250,8 +309,9 @@ function snapPosition(raw,fixture,vertices){
   if (!p.snap) return {position:result,guides:{}};
 
   const threshold=Math.min(480,Math.max(8,16/camera.scale));
-  const extents=fixture ? fixtureExtents(fixture) : {x:0,y:0};
-  const offsets=axis=>fixture ? [-extents[axis],extents[axis],0] : [0];
+  const box=fixture ? rotatedBounds(fixture) : {left:0,right:0,top:0,bottom:0};
+  const edges=axis=>axisRange(box,axis);
+  const offsets=axis=>fixture ? [...edges(axis),0] : [0];
   const matches={};
   const candidate=(axis,offset,target,gap=0)=>{
     const value=target-offset;
@@ -261,19 +321,21 @@ function snapPosition(raw,fixture,vertices){
     const match=candidate(axis,offset,target,gap);
     if (match.distance<=threshold) matches[axis]=closerSnap(matches[axis],match);
   };
-  const gapTo=(axis,min,max)=>intervalGap(raw[axis]-extents[axis],raw[axis]+extents[axis],min,max);
+  const gapTo=(axis,min,max)=>{
+    const [low,high]=edges(axis);
+    return intervalGap(raw[axis]+low,raw[axis]+high,min,max);
+  };
   let diagonal;
   if (fixture) {
     for (const other of p.fixtures) {
       if (other===fixture) continue;
-      const size=fixtureExtents(other);
+      const otherBox=fixtureBounds(other);
       for (const axis of snapAxes) {
         const cross=crossAxis[axis];
-        const gap=gapTo(cross,other[cross]-size[cross],other[cross]+size[cross]);
+        const gap=gapTo(cross,...axisRange(otherBox,cross));
         offer(axis,0,other[axis],gap);
-        for (const offset of [-extents[axis],extents[axis]]) {
-          offer(axis,offset,other[axis]-size[axis],gap);
-          offer(axis,offset,other[axis]+size[axis],gap);
+        for (const offset of edges(axis)) {
+          for (const target of axisRange(otherBox,axis)) offer(axis,offset,target,gap);
         }
       }
     }
@@ -283,13 +345,13 @@ function snapPosition(raw,fixture,vertices){
         const axis=a.x===b.x?'x':'y', cross=crossAxis[axis];
         const gap=gapTo(cross,Math.min(a[cross],b[cross]),Math.max(a[cross],b[cross]));
         if (gap<=threshold) {
-          for (const offset of [-extents[axis],extents[axis]]) offer(axis,offset,a[axis],gap);
+          for (const offset of edges(axis)) offer(axis,offset,a[axis],gap);
         }
         return;
       }
       const dx=b.x-a.x,dy=b.y-a.y;
-      for (const ox of [-extents.x,extents.x]) {
-        for (const oy of [-extents.y,extents.y]) {
+      for (const ox of edges('x')) {
+        for (const oy of edges('y')) {
           const fraction=((raw.x+ox-a.x)*dx+(raw.y+oy-a.y)*dy)/(dx*dx+dy*dy);
           const t=Math.max(0,Math.min(1,fraction));
           const x=candidate('x',ox,a.x+t*dx),y=candidate('y',oy,a.y+t*dy);
@@ -403,9 +465,65 @@ function fitText(text,width,maxSize,weight){
     (metrics.actualBoundingBoxRight || 0)-metrics.width/2);
   return Math.min(maxSize,width*50/Math.max(halfWidth,.01));
 }
-function fixtureMarkup(f,u,isSelected,exporting){
-  const turn = ((f.rotation%360)+360)%360;
-  const angle = turn>90 && turn<=270 ? 180 : 0;
+function shapeMarkup(f,attributes,radius=0){
+  if (shapeOf(f)==='circle') return '<ellipse rx="'+f.width/2+'" ry="'+f.depth/2+'" '+attributes+'/>';
+  if (shapeOf(f)!=='rect') return '<polygon points="'+path(localOutline(f))+'" '+attributes+'/>';
+  return '<rect x="'+(-f.width/2)+'" y="'+(-f.depth/2)+'" width="'+f.width+'" height="'+f.depth+'" rx="'+radius+'" '+attributes+'/>';
+}
+function shapePreview(f){
+  const pad=Math.max(f.width,f.depth)*.08;
+  return '<svg viewBox="'+[-f.width/2-pad,-f.depth/2-pad,f.width+2*pad,f.depth+2*pad].join(' ')+'" aria-hidden="true">'+
+    shapeMarkup(f,'fill="'+f.color+'" stroke="#405880" stroke-width="1" vector-effect="non-scaling-stroke"')+'</svg>';
+}
+function labelBox(f){
+  if (shapeOf(f)==='circle') return {x:0,y:0,width:f.width*.65,height:f.depth*.65};
+  const points=localOutline(f);
+  let x=0,y=0;
+  for (const [i,a] of points.entries()) {
+    const b=points[(i+1)%points.length], cross=a.x*b.y-b.x*a.y;
+    x+=(a.x+b.x)*cross;
+    y+=(a.y+b.y)*cross;
+  }
+  const divisor=6*signedArea(points);
+  x/=divisor;
+  y/=divisor;
+  if (!axisSections(points,'x',y,true).some(([left,right])=>left<x && x<right)) {
+    // A concave polygon can have its centroid outside its own outline.
+    const levels=[...new Set(points.map(p=>p.y))].sort((a,b)=>a-b);
+    let widest=0;
+    for (let i=1;i<levels.length;i++) {
+      const level=(levels[i-1]+levels[i])/2;
+      for (const [left,right] of axisSections(points,'x',level,true)) {
+        if (right-left>widest) {
+          widest=right-left;
+          x=(left+right)/2;
+          y=level;
+        }
+      }
+    }
+  }
+  let ratio=.33;
+  for (const [i,a] of points.entries()) {
+    const b=points[(i+1)%points.length], dx=b.x-a.x,dy=b.y-a.y;
+    // Measure in bbox units so long, narrow shapes can still use their width.
+    const ax=(a.x-x)/f.width, ay=(a.y-y)/f.depth;
+    const bx=dx/f.width,by=dy/f.depth;
+    const normalizedT=Math.max(0,Math.min(1,-(ax*bx+ay*by)/(bx*bx+by*by)));
+    ratio=Math.min(ratio,Math.hypot(ax+bx*normalizedT,ay+by*normalizedT)*.68);
+  }
+  return {x,y,width:2*ratio*f.width,height:2*ratio*f.depth};
+}
+function shapedLabel(f,u,angle){
+  const {x,y,width,height}=labelBox(f);
+  const dimensions=fixtureSize(f);
+  const details=height>=28*u && width>=60*u && fitText(dimensions,width,11*u,400)>=8*u;
+  const size=fitText(f.name,width,Math.min(height*(details ? .42 : .82),22*u),600);
+  const detailSize=fitText(dimensions,width,Math.min(height*.30,11*u),400);
+  return '<g transform="translate('+x+' '+y+') rotate('+angle+')" fill="'+contrast(f.color)+'" text-anchor="middle" pointer-events="none">'+
+    '<text dominant-baseline="central" font-size="'+size+'" font-weight="600">'+esc(f.name)+'</text>'+
+    (details?'<text y="'+height*.32+'" dominant-baseline="central" font-size="'+detailSize+'">'+dimensions+'</text>':'')+'</g>';
+}
+function rectangleLabel(f,u,angle,exporting){
   measure.font = '600 100px '+svgFont;
   const textWidth = Math.max(measure.measureText(f.name).width/100,.01);
   const size = exporting ? fitText(f.name,f.width*.84,Math.min(f.depth*.34,22*u),600) :
@@ -414,11 +532,16 @@ function fixtureMarkup(f,u,isSelected,exporting){
   const dimensions = details ? number(f.width)+' × '+number(f.depth) : '';
   const detailSize = exporting ? fitText(dimensions,f.width*.84,Math.min(f.depth*.23,12*u),400) :
     Math.min(10*u,f.width*.085);
-  return '<g data-testid="fixture" data-item="'+f.id+'" transform="translate('+f.x+' '+f.y+') rotate('+f.rotation+')" aria-label="'+esc(f.name)+'">'+
-    '<rect x="'+(-f.width/2)+'" y="'+(-f.depth/2)+'" width="'+f.width+'" height="'+f.depth+'" rx="'+Math.min(f.depth*.1,f.width*.1,5*u)+'" fill="'+f.color+'" stroke="'+(isSelected?'#2859e9':'#405880')+'" stroke-opacity="'+(isSelected?1:.55)+'" stroke-width="'+(isSelected?2.5:1)*u+'"/>'+
-    '<g transform="rotate('+angle+')" fill="'+contrast(f.color)+'" text-anchor="middle" pointer-events="none">'+
+  return '<g transform="rotate('+angle+')" fill="'+contrast(f.color)+'" text-anchor="middle" pointer-events="none">'+
     '<text y="'+(exporting?-size*.6:details?-7*u:0)+'" dominant-baseline="central" font-size="'+size+'" font-weight="600">'+esc(f.name)+'</text>'+
-    (details?'<text y="'+(exporting?detailSize*.6:11*u)+'" dominant-baseline="central" font-size="'+detailSize+'">'+dimensions+'</text>':'')+'</g>'+
+    (details?'<text y="'+(exporting?detailSize*.6:11*u)+'" dominant-baseline="central" font-size="'+detailSize+'">'+dimensions+'</text>':'')+'</g>';
+}
+function fixtureMarkup(f,u,isSelected,exporting){
+  const turn = ((f.rotation%360)+360)%360;
+  const angle = turn>90 && turn<=270 ? 180 : 0;
+  return '<g data-testid="fixture" data-item="'+f.id+'" transform="translate('+f.x+' '+f.y+') rotate('+f.rotation+')" aria-label="'+esc(f.name)+'">'+
+    shapeMarkup(f,'fill="'+f.color+'" stroke="'+(isSelected?'#2859e9':'#405880')+'" stroke-opacity="'+(isSelected?1:.55)+'" stroke-width="'+(isSelected?2.5:1)*u+'"',Math.min(f.depth*.1,f.width*.1,5*u))+
+    (shapeOf(f)==='rect' ? rectangleLabel(f,u,angle,exporting) : shapedLabel(f,u,angle))+
     (isSelected && !exporting ?
       dimension({x:-f.width/2,y:-f.depth/2},{x:f.width/2,y:-f.depth/2},u,1,10,f.rotation)+
       dimension({x:f.width/2,y:-f.depth/2},{x:f.width/2,y:f.depth/2},u,1,10,f.rotation) : '')+'</g>';
@@ -431,6 +554,137 @@ function gridMarkup(x,y,w,h,u){
   return '<defs><pattern id="grid" patternUnits="userSpaceOnUse" width="'+visual+'" height="'+visual+'"><path d="M'+visual+' 0H0V'+visual+'" fill="none" stroke="#ccd9ed" stroke-width="'+u+'"/></pattern><pattern id="major" patternUnits="userSpaceOnUse" width="'+major+'" height="'+major+'"><path d="M'+major+' 0H0V'+major+'" fill="none" stroke="#afc3e1" stroke-width="'+1.2*u+'"/></pattern></defs>'+
     '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="url(#grid)"/><rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="url(#major)"/>';
 }
+function axisSections(points,axis,level,interior=false){
+  const cross=crossAxis[axis], crossings=[], edges=[];
+  for (const [i,a] of points.entries()) {
+    const b=points[(i+1)%points.length];
+    const low=Math.min(a[cross],b[cross]), high=Math.max(a[cross],b[cross]);
+    if (level<low || level>high) continue;
+    if (low===high) {
+      if (!interior) edges.push([Math.min(a[axis],b[axis]),Math.max(a[axis],b[axis])]);
+      continue;
+    }
+    const at=a[axis]+(b[axis]-a[axis])*(level-a[cross])/(b[cross]-a[cross]);
+    if (level<high) crossings.push(at);
+    else if (!interior) edges.push([at,at]);
+  }
+  crossings.sort((a,b)=>a-b);
+  for (let i=0;i<crossings.length;i+=2) edges.push([crossings[i],crossings[i+1]]);
+  return edges;
+}
+function gapGeometry(f){
+  return {f,box:fixtureBounds(f),points:fixtureOutline(f)};
+}
+function fixtureSections(geometry,axis,level){
+  const {f,points}=geometry;
+  if (shapeOf(f)!=='circle') return axisSections(points,axis,level);
+  const cross=crossAxis[axis], offset=level-f[cross], angle=radians(f.rotation);
+  const cos=Math.cos(angle),sin=Math.sin(angle), rx=f.width/2,ry=f.depth/2;
+  const xRadius=Math.hypot(rx*cos,ry*sin), yRadius=Math.hypot(rx*sin,ry*cos);
+  const crossRadius=axis==='x'?yRadius:xRadius;
+  const t=offset/crossRadius;
+  if (Math.abs(t)>1+snapEpsilon) return [];
+  // The rotated ellipse has a shifted chord center away from its central axis.
+  const covariance=(rx*rx-ry*ry)*sin*cos;
+  const center=f[axis]+covariance*t/crossRadius;
+  const half=rx*ry/crossRadius*Math.sqrt(Math.max(0,1-t*t));
+  return [[center-half,center+half]];
+}
+function gapSamples(a,b,cross,low,high){
+  const middle=(low+high)/2;
+  const samples=new Set([middle,low,high]);
+  for (let i=1;i<32;i++) samples.add(low+(high-low)*i/32);
+  // Include corners so a narrow tip has a chance to produce the minimum.
+  for (const geometry of [a,b]) {
+    if (geometry.f && shapeOf(geometry.f)==='circle') continue;
+    for (const point of geometry.points) {
+      if (point[cross]>low && point[cross]<high) samples.add(point[cross]);
+    }
+  }
+  return samples;
+}
+function gapBetween(a,b,axis,sign){
+  const cross=crossAxis[axis], end=sign>0?1:0;
+  const [al,ah]=axisRange(a.box,cross), [bl,bh]=axisRange(b.box,cross);
+  const low=Math.max(al,bl),high=Math.min(ah,bh);
+  if (high-low<=snapEpsilon) return;
+  const [aMin,aMax]=axisRange(a.box,axis), [bMin,bMax]=axisRange(b.box,axis);
+  if (!b.wall && (sign>0 ? bMax<=aMin : bMin>=aMax)) return;
+  const forward=sign*(bMin+bMax-aMin-aMax)>=0;
+  if (!b.wall && shapeOf(a.f)==='rect' && shapeOf(b.f)==='rect') {
+    if (!forward) return;
+    const start=end?aMax:aMin, stop=end?bMin:bMax;
+    return {start,stop,level:(low+high)/2,gap:Math.max(0,sign*(stop-start))};
+  }
+  let best;
+  for (const level of gapSamples(a,b,cross,low,high)) {
+    const spans=fixtureSections(a,axis,level);
+    if (!spans.length) continue;
+    const start=sign*Math.max(...spans.map(span=>sign*span[end]));
+    const stops=b.wall ? axisSections(b.points,axis,level,true).flat().filter(value=>sign*(value-start)>=-snapEpsilon) :
+      fixtureSections(b,axis,level).filter(span=>sign*(span[1-end]-start)>=-snapEpsilon ||
+        (forward && sign*(span[end]-start)>=-snapEpsilon)).map(span=>span[1-end]);
+    if (!stops.length) continue;
+    const stop=sign*Math.min(...stops.map(value=>sign*value));
+    const gap=Math.max(0,sign*(stop-start));
+    if (!best || gap<best.gap-snapEpsilon) best={start,stop,level,gap};
+    if (gap===0) break;
+  }
+  return best;
+}
+function nearestGap(source,obstacles,axis,sign,maxGap=Infinity){
+  let nearest;
+  const start=axisRange(source.box,axis)[sign>0?1:0];
+  for (const target of obstacles) {
+    if (target===source) continue;
+    const edge=axisRange(target.box,axis)[sign>0?0:1];
+    if (!target.wall && sign*(edge-start)>(nearest?.gap??maxGap)) continue;
+    const result=gapBetween(source,target,axis,sign);
+    if (result && result.gap<=(nearest?.gap??maxGap)) {
+      nearest={...result,axis,source:source.f.id,target:target.f?.id};
+      if (nearest.gap===0) break;
+    }
+  }
+  return nearest;
+}
+function gapsFor(source,obstacles,all){
+  const directions=all ? [['x',1],['y',1]] : [['x',-1],['x',1],['y',-1],['y',1]];
+  return directions.map(([axis,sign])=>nearestGap(source,obstacles,axis,sign,all?6000:Infinity)).filter(Boolean);
+}
+function gapLabel(distance){
+  return number(distance>=10?Math.round(distance):Math.round(distance*10)/10)+' mm';
+}
+function gapMarkup(g,u,selected){
+  const label=gapLabel(g.gap), horizontal=g.axis==='x';
+  const {start,stop,level}=g, mid=(start+stop)/2;
+  const color=selected?'#0f766e':'#428782', tick=(selected?4:3)*u;
+  const [x,y]=horizontal?[mid,level-5*u]:[level+5*u,mid];
+  const line=horizontal?
+    'M'+start+' '+level+'H'+stop+'M'+start+' '+(level-tick)+'v'+2*tick+'M'+stop+' '+(level-tick)+'v'+2*tick:
+    'M'+level+' '+start+'V'+stop+'M'+(level-tick)+' '+start+'h'+2*tick+'M'+(level-tick)+' '+stop+'h'+2*tick;
+  return '<g pointer-events="none" data-testid="gap-dim" data-gap="'+g.gap+'">'+
+    '<path d="'+line+'" stroke="white" stroke-width="'+3*u+'" fill="none"/>'+
+    '<path d="'+line+'" stroke="'+color+'" stroke-width="'+1.1*u+'" fill="none"/>'+
+    '<text x="'+x+'" y="'+y+'" text-anchor="'+(horizontal?'middle':'start')+'" dominant-baseline="central" font-size="'+
+    (selected?12:10)*u+'" font-weight="600" fill="'+color+'" stroke="white" stroke-width="'+3*u+'" paint-order="stroke">'+label+'</text></g>';
+}
+function planGaps(p,u,exporting){
+  const selected=exporting ? null : p.fixtures.find(f=>f.id===selection);
+  if (!selected && !p.showGaps) return '';
+  const entries=p.fixtures.map(gapGeometry), source=entries.find(entry=>entry.f===selected);
+  const pairKey=g=>g.axis+':'+JSON.stringify([g.source,g.target].sort());
+  const dragging=!exporting && gesture?.kind==='move' && gesture.item && gesture.moved;
+  const active=source ? gapsFor(source,[...entries,{wall:true,points:p.points,box:bounds(p.points)}],false)
+    .filter(g=>g.gap>=.5 && (dragging || g.gap>=14*u)) : [];
+  const seen=new Set(active.filter(g=>g.target!==undefined).map(pairKey));
+  const whole=p.showGaps ? entries.flatMap(entry=>gapsFor(entry,entries,true)).filter(g=>{
+    const minimum=exporting ? Math.max(12,gapLabel(g.gap).length*6)*u : 24*u;
+    if (g.gap<.5 || g.gap<minimum || seen.has(pairKey(g))) return false;
+    seen.add(pairKey(g));
+    return true;
+  }) : [];
+  return whole.map(g=>gapMarkup(g,u,false)).join('')+active.map(g=>gapMarkup(g,u,true)).join('');
+}
 function planMarkup(p,u,exporting=false){
   const venueSelected=!exporting && selection==='venue';
   const outline='<polygon data-venue="true" points="'+path(p.points)+'" fill="'+(exporting?'#fff':'#ffffffac')+'" stroke="'+(venueSelected?'#2859e9':'#405880')+'" stroke-width="'+2*u+'"/>';
@@ -440,7 +694,7 @@ function planMarkup(p,u,exporting=false){
   const angles=polygon && p.showAngles!==false ? p.points.map((_,i)=>angleMarkup(p.points,i,u,winding,exporting)).join('') : '';
   const handles=venueSelected && polygon ? p.points.map((point,i) =>
     '<g data-vertex="'+i+'"><circle cx="'+point.x+'" cy="'+point.y+'" r="'+17*u+'" fill="transparent"/><circle cx="'+point.x+'" cy="'+point.y+'" r="'+8*u+'" fill="#fff" stroke="#2859e9" stroke-width="'+2*u+'"/></g>').join('') : '';
-  return outline+dimensions+p.fixtures.map(f=>fixtureMarkup(f,u,!exporting && selection===f.id,exporting)).join('')+angles+handles;
+  return outline+dimensions+p.fixtures.map(f=>fixtureMarkup(f,u,!exporting && selection===f.id,exporting)).join('')+angles+planGaps(p,u,exporting)+handles;
 }
 function drawPreview(u){
   const last=draw.points.at(-1), next=draw.preview;
@@ -494,13 +748,14 @@ function properties(){
     '<label class="field full">名称<input id="placed-name" maxlength="100" required value="'+esc(f.name)+'"></label>'+
     field('X · mm','placed-x',f.x,'type="number" step="any" required')+
     field('Y · mm','placed-y',f.y,'type="number" step="any" required')+
+    '<div class="field full">形状<span class="muted">'+shapeNames[shapeOf(f)]+'</span></div>'+
     field('宽 · mm','placed-w',f.width,positive)+field('深 · mm','placed-d',f.depth,positive)+
     field('旋转 · °','placed-r',f.rotation,'type="number" step="any" required')+field('颜色','placed-c',f.color,'type="color"')+
-    '</div><p class="hint">坐标表示货架中心位置。</p><button class="primary">应用属性</button></form>' :
+    '</div><p class="hint">坐标以形状外接框中心为准。选中货架显示四向间距，底部「间距」可查看全场相邻货架。</p><button class="primary">应用属性</button></form>' :
     head('场地信息')+'<div class="property-content"><p class="muted">'+(p.kind==='rect'?'矩形场地':'多边形场地')+'</p><div class="metrics">'+
     metric('场地面积',number(area(p.points))+' m²')+metric('已放货架',p.fixtures.length+' 件')+
     metric('外接宽度',number(b.right-b.left)+' mm')+metric('外接长度',number(b.bottom-b.top)+' mm')+
-    '</div><p class="hint">'+(p.kind==='polygon'?'点击边长可改长度，点击顶点可改内角。选中场地后可拖动顶点。':'点击货架后，可拖动调整位置。')+'</p>'+
+    '</div><p class="hint">'+(p.kind==='polygon'?'点击边长可改长度，点击顶点可改内角。选中场地后可拖动顶点。':'点击货架后，可拖动调整位置。')+' 选中货架显示四向间距，底部「间距」可查看全场相邻货架。</p>'+
     '<button id="select-venue" class="outline">'+(p.kind==='polygon'?'选择场地顶点':'选择场地')+'</button></div>';
   $('properties-close').onclick = () => {
     $('properties').classList.remove('open');
@@ -517,15 +772,19 @@ function properties(){
     const name=$('placed-name').value.trim(), values=['x','y','w','d','r'].map(key=>$('placed-'+key).valueAsNumber);
     if (!name || values.some(value=>!Number.isFinite(value)||Math.abs(value)>1e9)) return toast('请检查名称和数值');
     const [x,y,width,depth,angle]=values;
-    change(()=>Object.assign(f,{name,x,y,width,depth,rotation:angle%360,color:$('placed-c').value}));
+    if (!validLength(width) || !validLength(depth)) return toast('请输入有效尺寸');
+    change(()=>Object.assign(f,{name,x,y,...resizedShape(f,width,depth),rotation:angle%360,color:$('placed-c').value}));
   };
 }
 function library(){
   $('library-list').innerHTML=state.library.map(type=>{
     const id=esc(type.id);
     const color=type.members?type.members[0].color:type.color;
-    const detail=type.members?type.members.length+' 件组合':number(type.width)+' × '+number(type.depth)+' mm';
-    return '<div class="library-card"><button data-place="'+id+'"><span class="preview" style="--tile:'+esc(color)+'">'+icon('shelf')+'</span><span><strong>'+esc(type.name)+'</strong><small>'+detail+'</small></span></button>'+
+    const shape=shapeOf(type), custom=shape!=='rect';
+    const prefix=shape==='triangle'?'三角形 ':shape==='polygon'?type.points.length+' 边形 ':'';
+    const detail=type.members?type.members.length+' 件组合':prefix+fixtureSize(type)+' mm';
+    const preview=custom?shapePreview(type):icon('shelf');
+    return '<div class="library-card"><button data-place="'+id+'" title="'+esc(type.name)+'"><span class="preview" style="--tile:'+(custom?'transparent':esc(color))+'">'+preview+'</span><span class="library-card-text"><strong>'+esc(type.name)+'</strong><small>'+detail+'</small></span></button>'+
       '<button data-edit="'+id+'" aria-label="编辑 '+esc(type.name)+'">编辑</button>'+
       '<button data-delete="'+id+'" class="danger" aria-label="删除 '+esc(type.name)+'">删除</button></div>';
   }).join('')||'<p class="muted">货架库为空</p>';
@@ -537,6 +796,7 @@ function refresh(){
   $('plan-area').textContent=number(area(p.points))+' m²';
   $('grid-btn').setAttribute('aria-pressed',p.grid);
   $('snap-btn').setAttribute('aria-pressed',p.snap);
+  $('btn-toggle-gaps').setAttribute('aria-pressed',p.showGaps===true);
   $('btn-toggle-angles').hidden=p.kind!=='polygon';
   $('btn-toggle-angles').setAttribute('aria-pressed',p.kind==='polygon' && p.showAngles!==false);
   $('snap-size').value=p.step;
@@ -595,15 +855,8 @@ function addPlan(name,points,kind){
   const p=createPlan(name,points,kind);
   change(()=>{state.plans.push(p);activate(p);},true);
 }
-function newVenue(){
-  if (draw) return toast('请先完成或取消当前绘制');
-  modal('建立新场地','<form id="venue-form"><div class="modal-body"><div class="tabs"><button type="button" id="tab-rect" class="active">矩形</button><button type="button" id="tab-poly" data-testid="tab-polygon">多边形</button></div>'+
-    field('场地名称','venue-name','新卖场','maxlength="100" required data-testid="venue-name"')+
-    '<div id="rect-fields" class="fields">'+field('宽 · mm','venue-width',9000,positive+' data-testid="venue-width"')+field('长 · mm','venue-length',14000,positive+' data-testid="venue-length"')+'</div>'+
-    '<div id="poly-fields" hidden><p class="hint">按边界顺序输入坐标，或在画布上点选顶点。</p><div class="row-actions"><button type="button" id="shape-l" class="outline">L形</button><button type="button" id="shape-t" class="outline">凸形</button><button type="button" id="draw-start" class="outline">在画布上绘制</button></div><div class="vertex-scroll"><table class="vertex-table"><thead><tr><th>顶点 X</th><th>Y</th><th>边长 mm</th><th>内角 °</th><th></th></tr></thead><tbody id="vertex-rows"></tbody></table></div><button type="button" id="add-vertex">'+icon('plus')+'添加顶点</button></div></div>'+
-    foot('<button type="submit" class="primary" data-testid="btn-create-venue">建立场地</button>')+'</form>');
-  let kind='rect';
-  const rows=()=>[...$('vertex-rows').rows];
+function vertexEditor(table,prefix,limit,onUpdate=()=>{}){
+  const rows=()=>[...table.rows];
   const inputs=row=>[...row.querySelectorAll('input')];
   const coordinates=()=>rows().map(row=>{
     const [x,y]=inputs(row);
@@ -617,12 +870,13 @@ function newVenue(){
       const length=lengths?distance(points[i],points[(i+1)%n]):NaN;
       const angle=interiorAngle(points,i,winding);
       const fields=inputs(row);
-      fields.forEach((input,j)=>input.dataset.testid='vertex-'+['x','y','length','angle'][j]+'-'+i);
+      fields.forEach((input,j)=>input.dataset.testid=prefix+'-'+['x','y','length','angle'][j]+'-'+i);
       fields[2].disabled=!Number.isFinite(length) || length<=0;
       fields[3].disabled=!validAngle(angle);
       fields[2].value=Number.isFinite(length)?round(length):'';
       fields[3].value=validAngle(angle)?round(angle):'';
     });
+    onUpdate();
   }
   function editMeasure(row,input,edge){
     const points=coordinates(), i=row.rowIndex-1;
@@ -641,8 +895,8 @@ function newVenue(){
     updateMeasures();
   }
   function appendRow(x='',y=''){
-    if ($('vertex-rows').children.length>=500) return toast('最多可添加 500 个顶点');
-    const row=$('vertex-rows').insertRow();
+    if (table.children.length>=limit) return toast('最多可添加 '+limit+' 个顶点');
+    const row=table.insertRow();
     row.innerHTML=['顶点 X','顶点 Y','边长','内角'].map(label=>'<td><input type="number" step="any" inputmode="decimal" aria-label="'+label+'"></td>').join('')+
       '<td><button type="button" aria-label="移除顶点">'+icon('trash')+'</button></td>';
     const [xInput,yInput,length,angle]=inputs(row);
@@ -659,6 +913,17 @@ function newVenue(){
     };
     row.querySelector('button').onclick=()=>{row.remove();updateMeasures();};
   }
+  return {coordinates,appendRow,updateMeasures};
+}
+function newVenue(){
+  if (draw) return toast('请先完成或取消当前绘制');
+  modal('建立新场地','<form id="venue-form"><div class="modal-body"><div class="tabs"><button type="button" id="tab-rect" class="active">矩形</button><button type="button" id="tab-poly" data-testid="tab-polygon">多边形</button></div>'+
+    field('场地名称','venue-name','新卖场','maxlength="100" required data-testid="venue-name"')+
+    '<div id="rect-fields" class="fields">'+field('宽 · mm','venue-width',9000,positive+' data-testid="venue-width"')+field('长 · mm','venue-length',14000,positive+' data-testid="venue-length"')+'</div>'+
+    '<div id="poly-fields" hidden><p class="hint">按边界顺序输入坐标，或在画布上点选顶点。</p><div class="row-actions"><button type="button" id="shape-l" class="outline">L形</button><button type="button" id="shape-t" class="outline">凸形</button><button type="button" id="draw-start" class="outline">在画布上绘制</button></div><div class="vertex-scroll"><table class="vertex-table"><thead><tr><th>顶点 X</th><th>Y</th><th>边长 mm</th><th>内角 °</th><th></th></tr></thead><tbody id="vertex-rows"></tbody></table></div><button type="button" id="add-vertex">'+icon('plus')+'添加顶点</button></div></div>'+
+    foot('<button type="submit" class="primary" data-testid="btn-create-venue">建立场地</button>')+'</form>');
+  let kind='rect';
+  const {coordinates,appendRow,updateMeasures}=vertexEditor($('vertex-rows'),'vertex',500);
   function applyShape(shape){
     $('vertex-rows').replaceChildren();
     shape.forEach(([x,y])=>appendRow(x,y));
@@ -703,32 +968,133 @@ function newVenue(){
     addPlan(name,points,kind);
   };
 }
+function typeOptions(labels,prefix,active){
+  return '<div class="shape-options" role="group">'+Object.entries(labels).map(([key,label])=>
+    '<button type="button" data-testid="'+prefix+key+'" data-choice="'+key+'" aria-pressed="'+(key===active)+'">'+label+'</button>').join('')+'</div>';
+}
 function typeEditor(type){
-  modal(type?'编辑货架':'新增货架','<form id="type-form"><div class="modal-body"><div class="fields">'+
+  let shape=shapeOf(type??{}), variant=type?.variant??'isosceles';
+  let ellipse=shape==='circle' && type.width!==type.depth, mode=shape==='polygon'?'custom':'regular';
+  let vertices=type?.points?.map(point=>({...point}))??regularPolygon(5,1200);
+  let table;
+  const values={'fixture-width':type?.width??1200,'fixture-depth':type?.depth??450,
+    'circle-diameter':type?.width??1200,'polygon-size':1200,'polygon-sides':5};
+  modal(type?'编辑货架':'新增货架','<form id="type-form"><div class="modal-body"><div id="fixture-shapes">'+
+    typeOptions(shapeNames,'shape-',shape)+'</div><div class="fields">'+
     field('货架名称','fixture-name',type?.name??'','required maxlength="100" data-testid="fixture-name"')+
     field('颜色','fixture-color',type?.color??colors[0],'type="color" data-testid="fixture-color"')+
-    field('宽 · mm','fixture-width',type?.width??1200,positive+' data-testid="fixture-width"')+
-    field('深 · mm','fixture-depth',type?.depth??450,positive+' data-testid="fixture-depth"')+
-    '</div><p class="hint">常用颜色</p><div class="swatches">'+colors.map(color=>'<button type="button" data-swatch="'+color+'" aria-label="颜色 '+color+'"><span style="--swatch:'+color+'"></span></button>').join('')+'</div></div>'+
+    '</div><p class="hint">常用颜色</p><div class="swatches">'+colors.map(color=>'<button type="button" data-swatch="'+color+'" aria-label="颜色 '+color+'"><span style="--swatch:'+color+'"></span></button>').join('')+
+    '</div><div id="fixture-shape-fields"></div><div id="fixture-shape-preview"></div></div>'+
     foot((type?'<button type="button" id="remove-type" class="danger">删除货架</button>':'')+'<button type="submit" class="primary" data-testid="btn-save-fixture">保存货架</button>')+'</form>');
+  const numeric=(label,id,options=positive)=>field(label,id,values[id],options+' data-testid="'+id+'"');
+  const sizeFields=()=>'<div class="fields">'+numeric('宽 · mm','fixture-width')+numeric('深 · mm','fixture-depth')+'</div>';
+  function draft(){
+    const color=$('fixture-color').value;
+    if (shape==='polygon') {
+      let points;
+      if (mode==='regular') {
+        const sides=$('polygon-sides').valueAsNumber;
+        if (!Number.isInteger(sides) || sides<3 || sides>64) throw Error();
+        points=regularPolygon(sides,finite($('polygon-size').valueAsNumber,.001));
+      } else {
+        points=table.coordinates();
+        if (points.length<3 || points.length>64 || points.some(p=>!Number.isFinite(p.x) || !Number.isFinite(p.y) ||
+          Math.abs(p.x)>1e9 || Math.abs(p.y)>1e9) || !validPolygon(points)) throw Error();
+      }
+      return {shape,color,...centeredPolygon(points)};
+    }
+    const width=shape==='circle' && !ellipse ? $('circle-diameter').valueAsNumber : $('fixture-width').valueAsNumber;
+    const depth=shape==='circle' && !ellipse ? width : $('fixture-depth').valueAsNumber;
+    return {shape,color,width,depth,...(shape==='triangle' ? {variant} : {})};
+  }
+  function preview(){
+    try {
+      const entry=draft();
+      finite(entry.width,.001);
+      finite(entry.depth,.001);
+      $('fixture-shape-preview').innerHTML=shapePreview(entry);
+    } catch {
+      $('fixture-shape-preview').textContent='请输入有效尺寸或顶点';
+    }
+  }
+  function rebuild(){
+    const container=$('fixture-shape-fields');
+    if (shape==='polygon') {
+      container.innerHTML=typeOptions({regular:'正多边形',custom:'自定义顶点'},'polygon-mode-',mode)+
+        (mode==='regular' ? '<div class="fields">'+numeric('边数','polygon-sides','type="number" min="3" max="64" step="1" required')+
+          numeric('外接直径 · mm','polygon-size')+'</div>' :
+          '<div class="vertex-scroll"><table class="vertex-table"><thead><tr><th>顶点 X</th><th>Y</th><th>边长 mm</th><th>内角 °</th><th></th></tr></thead><tbody id="fixture-vertex-rows"></tbody></table></div>'+
+          '<button type="button" id="poly-add-vertex" data-testid="poly-add-vertex">'+icon('plus')+'添加顶点</button>');
+      if (mode==='custom') {
+        table=vertexEditor($('fixture-vertex-rows'),'poly',64,preview);
+        vertices.forEach(({x,y})=>table.appendRow(Number.isFinite(x)?x:'',Number.isFinite(y)?y:''));
+        $('poly-add-vertex').onclick=()=>{table.appendRow();table.updateMeasures();};
+        table.updateMeasures();
+      }
+    } else if (shape==='circle') {
+      container.innerHTML='<label class="ellipse-option"><input type="checkbox" id="circle-ellipse" data-testid="circle-ellipse"'+
+        (ellipse?' checked':'')+'> 椭圆</label>'+(ellipse?sizeFields():numeric('直径 · mm','circle-diameter'));
+    } else {
+      container.innerHTML=(shape==='triangle'?typeOptions({isosceles:'等腰',right:'直角'},'triangle-',variant):'')+sizeFields();
+    }
+    preview();
+  }
+  function saveDraft(){
+    for (const id of Object.keys(values)) if ($(id)) values[id]=$(id).value;
+    if (shape==='polygon' && mode==='custom') vertices=table.coordinates();
+  }
+  $('fixture-shapes').onclick=event=>{
+    const next=event.target.closest('[data-choice]');
+    if (!next || next.dataset.choice===shape) return;
+    saveDraft();
+    shape=next.dataset.choice;
+    for (const button of $('fixture-shapes').querySelectorAll('button')) button.setAttribute('aria-pressed',button===next);
+    rebuild();
+  };
+  $('fixture-shape-fields').onclick=event=>{
+    const button=event.target.closest('[data-choice]');
+    if (!button) return;
+    saveDraft();
+    if (shape==='triangle') variant=button.dataset.choice;
+    else mode=button.dataset.choice;
+    rebuild();
+    $('fixture-shape-fields').querySelector('[data-choice="'+button.dataset.choice+'"]').focus();
+  };
+  $('fixture-shape-fields').onchange=event=>{
+    if (event.target.id!=='circle-ellipse') return;
+    saveDraft();
+    ellipse=event.target.checked;
+    if (ellipse) values['fixture-width']=values['fixture-depth']=values['circle-diameter'];
+    else values['circle-diameter']=values['fixture-width'];
+    rebuild();
+    $('circle-ellipse').focus();
+  };
+  $('type-form').oninput=preview;
   dialog.querySelector('.swatches').onclick=event=>{
     const color=event.target.closest('[data-swatch]')?.dataset.swatch;
-    if (color) $('fixture-color').value=color;
+    if (color) {
+      $('fixture-color').value=color;
+      preview();
+    }
   };
   if (type) $('remove-type').onclick=()=>{
     if (deleteType(type)) dialog.close();
   };
   $('type-form').onsubmit=event=>{
     event.preventDefault();
-    const name=$('fixture-name').value.trim();
-    if (!name) return toast('请输入货架名称');
-    const entry={id:type?.id??uid(),name,width:$('fixture-width').valueAsNumber,depth:$('fixture-depth').valueAsNumber,color:$('fixture-color').value};
+    let entry;
+    try {
+      entry={...cleanType({...draft(),name:$('fixture-name').value}),id:type?.id??uid()};
+    } catch {
+      return toast('请检查货架名称、尺寸和顶点，边线不能重叠或交叉');
+    }
     change(()=>{
-      if (type) Object.assign(type,entry);
+      if (type) state.library[state.library.indexOf(type)]=entry;
       else state.library.push(entry);
     });
     dialog.close();
   };
+  rebuild();
 }
 function deleteType(type){
   if (!confirm('删除“'+type.name+'”？')) return false;
@@ -747,10 +1113,12 @@ function groupEditor(type){
     '</select><button type="button" id="add-member">添加成员</button></div><div id="group-members"></div></div>'+
     foot('<button type="submit" class="primary" data-testid="btn-save-fixture">保存货架</button>')+'</form>');
   let nextMember=0;
+  const originalMembers=new WeakMap();
   function appendMember(member){
     const key='member-'+nextMember++;
     const row=document.createElement('fieldset');
     row.className='group-member';
+    originalMembers.set(row,member);
     row.innerHTML='<div class="fields">'+
       field('名称',key+'-name',member.name,'required maxlength="100"')+
       field('颜色',key+'-color',member.color,'type="color"')+
@@ -779,7 +1147,7 @@ function groupEditor(type){
     const name=$('fixture-name').value.trim();
     const members=[...$('group-members').children].map(row=>{
       const [name,color,width,depth,x,y]=row.querySelectorAll('input');
-      return {name:name.value.trim(),color:color.value,width:width.valueAsNumber,depth:depth.valueAsNumber,
+      return {name:name.value.trim(),color:color.value,...resizedShape(originalMembers.get(row),width.valueAsNumber,depth.valueAsNumber),
         offsetX:x.valueAsNumber,offsetY:y.valueAsNumber};
     });
     if (!name || members.some(member=>!member.name)) return toast('请输入组合和成员名称');
@@ -1123,27 +1491,51 @@ function cleanType(type){
   let color=typeof type.color==='string'?type.color.trim().toLowerCase():'';
   if (/^#[\da-f]{3}$/.test(color)) color='#'+[...color.slice(1)].map(c=>c+c).join('');
   if (!/^#[\da-f]{6}$/.test(color)) throw Error();
-  return {id:uid(),name:cleanName(type.name),width:finite(type.width,.001),depth:finite(type.depth,.001),color};
+  const shape=type.shape===undefined?'rect':type.shape;
+  const width=finite(type.width,.001),depth=finite(type.depth,.001);
+  const entry={id:uid(),name:cleanName(type.name),width,depth,color};
+  if (!Object.hasOwn(shapeNames,shape)) throw Error();
+  if (type.shape!==undefined) entry.shape=shape;
+  if (shape==='triangle') {
+    if (!['isosceles','right'].includes(type.variant)) throw Error();
+    entry.variant=type.variant;
+  }
+  if (shape==='polygon') {
+    if (!Array.isArray(type.points) || type.points.length<3 || type.points.length>64) throw Error();
+    const points=type.points.map(point=>({x:finite(point.x),y:finite(point.y)}));
+    if (!validPolygon(points)) throw Error();
+    const centered=centeredPolygon(points);
+    const {left,right,top,bottom}=bounds(points);
+    const close=(a,b)=>Math.abs(a-b)<=Math.max(1e-8,Math.abs(b)*1e-10);
+    if (!close(centered.width,width) || !close(centered.depth,depth) ||
+        !close(left,-width/2) || !close(right,width/2) ||
+        !close(top,-depth/2) || !close(bottom,depth/2)) throw Error();
+    Object.assign(entry,centered);
+  }
+  return entry;
 }
+
 function cleanLibrary(entries){
   if (!Array.isArray(entries)) throw Error();
   return entries.map(entry=>{
     if (!Object.hasOwn(entry,'members')) return cleanType(entry);
     if (!Array.isArray(entry.members) || entry.members.length<2) throw Error();
     const members=entry.members.map(member=>{
-      const {name,width,depth,color}=cleanType(member);
-      return {name,width,depth,color,offsetX:finite(member.offsetX),offsetY:finite(member.offsetY)};
+      const {id,...fixtureType}=cleanType(member);
+      return {...fixtureType,offsetX:finite(member.offsetX),offsetY:finite(member.offsetY)};
     });
     return {id:uid(),name:cleanName(entry.name),members};
   });
 }
 function sameLibraryEntry(a,b){
-  const sameRectangle=(left,right)=>['name','width','depth','color'].every(key=>left[key]===right[key]);
-  if (!a.members && !b.members) return sameRectangle(a,b);
+  const sameType=(left,right)=>shapeOf(left)===shapeOf(right) &&
+    ['name','width','depth','color','variant'].every(key=>left[key]===right[key]) &&
+    JSON.stringify(left.points)===JSON.stringify(right.points);
+  if (!a.members && !b.members) return sameType(a,b);
   return a.name===b.name && a.members && b.members && a.members.length===b.members.length &&
     a.members.every((member,index)=>{
       const other=b.members[index];
-      return sameRectangle(member,other) && member.offsetX===other.offsetX && member.offsetY===other.offsetY;
+      return sameType(member,other) && member.offsetX===other.offsetX && member.offsetY===other.offsetY;
     });
 }
 function mergeLibrary(entries){
@@ -1164,6 +1556,7 @@ function cleanPlan(entry){
   normalize(points,p.fixtures);
   p.grid=entry.grid!==false;
   p.snap=entry.snap!==false;
+  p.showGaps=entry.showGaps===true;
   if (kind==='polygon') p.showAngles=entry.showAngles!==false;
   if ([10,50,100,500].includes(entry.step)) p.step=entry.step;
   return p;
@@ -1192,7 +1585,13 @@ function parseCSV(text){
   rows.push(row);
   const headers=rows.shift().map(name=>name.trim().toLowerCase());
   if (!['name','width','depth','color'].every(name=>headers.includes(name))) throw Error();
-  return rows.filter(cells=>cells.some(value=>value.trim())).map(cells=>Object.fromEntries(headers.map((key,i)=>[key,cells[i]])));
+  return rows.filter(cells=>cells.some(value=>value.trim())).map(cells=>{
+    const row=Object.fromEntries(headers.map((key,i)=>[key,cells[i]]));
+    row.shape=row.shape?.trim().toLowerCase() || undefined;
+    row.variant=row.variant?.trim().toLowerCase() || undefined;
+    delete row.points;
+    return row;
+  });
 }
 async function readFile(input,libraryOnly){
   const file=input.files[0];
@@ -1274,6 +1673,7 @@ $('selection-bar').onclick=event=>{
   });
 };
 $('btn-toggle-angles').onclick=()=>change(()=>plan().showAngles=plan().showAngles===false);
+$('btn-toggle-gaps').onclick=()=>change(()=>plan().showGaps=!plan().showGaps);
 $('grid-btn').onclick=()=>change(()=>plan().grid=!plan().grid);
 $('snap-btn').onclick=()=>change(()=>{
   plan().snap=!plan().snap;
