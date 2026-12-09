@@ -37,18 +37,45 @@ function shapeFields(type){
   };
 }
 const colors = ['#b3c9fc','#a2e5d0','#fbd2a4','#d5c0fa','#f5bcca','#f3df94','#a6dbe9','#536682'];
+// 货架预设：名称必须与建模设计网站的模型库完全一致，「导入建模设计」才能按名称对应真实模型。
+// 尺寸 = 模型库尺寸 (mm，宽×深)。PRESET_VERSION 变化时，已保存的货架库会换成新预设（已保存的平面图方案不受影响）。
+const PRESET_VERSION = 2;
+const polygonPreset = (name,color,points,id) => {
+  const xs=points.map(p=>p.x), ys=points.map(p=>p.y);
+  return {id,name,width:Math.max(...xs)-Math.min(...xs),depth:Math.max(...ys)-Math.min(...ys),color,shape:'polygon',points};
+};
 const defaultFixtures = [
-  {id:'shelf',name:'三层架',width:1200,depth:450,color:colors[0]},
-  {id:'bags',name:'包包三层架',width:2000,depth:2000,color:colors[1]},
-  {id:'zaag',name:'ZaaG饰品台',width:6000,depth:4000,color:colors[3]},
-  {id:'rear',name:'流水台后桌',width:1170,depth:400,color:colors[2]},
-  {id:'front',name:'流水台前桌',width:970,depth:400,color:colors[4]}
+  {id:'p-rear',name:'白T流水台-后桌',width:1170,depth:405,color:colors[2]},
+  {id:'p-front',name:'白T流水台-前桌',width:970,depth:400,color:colors[4]},
+  {id:'p-sugan1',name:'速干单杆',width:1200,depth:496,color:colors[0]},
+  {id:'p-sugan2',name:'速干双杆',width:1200,depth:976,color:colors[5]},
+  {id:'p-dangan',name:'单杆',width:1200,depth:506,color:colors[3]},
+  {id:'p-shuanggan',name:'双杆',width:1200,depth:986,color:colors[6]},
+  {id:'p-shelf',name:'三层架',width:1200,depth:400,color:colors[0]},
+  {id:'p-shelf-empty',name:'三层架-空',width:1200,depth:400,color:colors[6]},
+  {id:'p-bags',name:'包包三层架',width:2000,depth:2000,color:colors[1]},
+  {id:'p-bagtable',name:'包包流水台',width:2340,depth:750,color:colors[4]},
+  {id:'p-bagtable-kk',name:'包包流水台亚庇',width:2000,depth:1200,color:colors[2]},
+  {id:'p-cart-tee',name:'白t花车',width:1130,depth:700,color:colors[1]},
+  {id:'p-cart-rk',name:'包包rk花车',width:1130,depth:700,color:colors[5]},
+  {id:'p-cart-dwd',name:'包包dwd花车',width:1130,depth:700,color:colors[6]},
+  {id:'p-zaag-stand',name:'zaag展台',width:1070,depth:600,color:colors[3]},
+  polygonPreset('zaag转角',colors[0],[{x:0,y:-300.5},{x:-424.25,y:123.75},{x:-247.5,y:300.5},{x:247.5,y:300.5},{x:424.25,y:123.75}],'p-zaag-corner'),
+  {id:'p-counter',name:'收银台',width:800,depth:400,color:colors[2]},
+  {id:'p-fitting',name:'试衣间',width:1000,depth:1000,color:colors[1]},
+  {id:'p-lightbox',name:'灯箱',width:923,depth:923,color:colors[5]}
 ];
+// 流水台组合：后桌 = 前桌中心 + (0,+347.5mm)（模型坐标，后桌在前桌身后）；平面图 y 轴向下，所以后桌 offsetY 为负。
+// 偏移以组合外框中心为原点：外框深 750 → 前桌 +175，后桌 −172.5。
+const preset = id => defaultFixtures.find(entry=>entry.id===id);
+const retiredPresetNames = ['流水台','流水台后桌','流水台前桌','流水台1组','流水台2组','流水台3组','ZaaG饰品台','花车','单杆-速干','双杆-速干'];
 function defaultLibrary(){
-  const members=defaultFixtures.slice(3).map(({name,width,depth,color},index)=>({
-    name,width,depth,color,offsetX:0,offsetY:index===0?-200:200
-  }));
-  return [{id:'group',name:'流水台',members},...clone(defaultFixtures)];
+  const member=(id,offsetX,offsetY)=>{const {name,width,depth,color}=preset(id); return {name,width,depth,color,offsetX,offsetY};};
+  return [
+    {id:'g-baiT-1',name:'白T流水台 1组',members:[member('p-rear',0,-172.5),member('p-front',0,175)]},
+    {id:'g-baiT-2',name:'白T流水台 2组',members:[member('p-rear',-585,-172.5),member('p-rear',585,-172.5),member('p-front',-485,175),member('p-front',485,175)]},
+    ...clone(defaultFixtures)
+  ];
 }
 function rectangle(width,length){
   return [{x:0,y:0},{x:width,y:0},{x:width,y:length},{x:0,y:length}];
@@ -61,12 +88,13 @@ function fixture(type,x,y,rotation=0){
 }
 function initialState(){
   const sample = createPlan('示例卖场',rectangle(14000,9000),'rect');
-  const layout = [
-    [0,1600,950,0],[0,3150,950,0],[0,4700,950,0],[1,2200,3450,0],
-    [2,7900,4750,0],[0,13000,2700,90],[0,13000,4400,90],[0,13000,6100,90],
-    [3,2500,6480,0],[4,2500,6880,0],[1,11200,7370,0]
+  const at = (id,x,y,angle=0) => fixture(preset(id),x,y,angle);
+  sample.fixtures = [
+    at('p-shelf',1600,950),at('p-shelf',2800,950),at('p-shelf',4000,950),at('p-bags',2200,3450),
+    at('p-zaag-corner',7900,4750),at('p-zaag-stand',7309.6,4283.3,45),at('p-zaag-stand',8490.4,4283.3,135),
+    at('p-shelf',13000,2700,90),at('p-shelf',13000,4100,90),at('p-shelf',13000,5500,90),
+    at('p-rear',2500,6532.5),at('p-front',2500,6880),at('p-bags',11200,7370)
   ];
-  sample.fixtures = layout.map(([type,x,y,angle]) => fixture(defaultFixtures[type],x,y,angle));
   return {plans:[sample],active:sample.id};
 }
 const storageKey = 'retail-floor-plan-v1';
@@ -79,7 +107,18 @@ try {
 if (!Array.isArray(state?.plans) || !state.plans.some(p => p.id === state.active)) {
   state={...initialState(),library:state?.library};
 }
-if (!Array.isArray(state.library)) state.library=defaultLibrary();
+let presetsMigrated=false;
+if (!Array.isArray(state.library)) {
+  state.library=defaultLibrary();
+  state.presetVersion=PRESET_VERSION;
+} else if (state.presetVersion!==PRESET_VERSION) {
+  // 旧版预设 → 新版：去掉旧预设/已删除模型和同名条目，换成新预设；自己新建的货架保留，平面图方案不动。
+  const fresh=defaultLibrary();
+  const drop=new Set([...fresh.map(entry=>entry.name),...retiredPresetNames].map(name=>name.replace(/\s+/g,'').toLowerCase()));
+  state.library=[...fresh,...state.library.filter(entry=>!drop.has(String(entry.name).replace(/\s+/g,'').toLowerCase()))];
+  state.presetVersion=PRESET_VERSION;
+  presetsMigrated=true;
+}
 const plan = () => state.plans.find(p => p.id === state.active);
 let selection = null;
 let draw = null;
@@ -1864,3 +1903,4 @@ detectStudio().then(base=>{
   $('sync-library').hidden=false;
   syncModelLibrary(false);
 });
+if (presetsMigrated) { save(); toast('货架预设已更新为新版（名称和尺寸与建模设计一致），已保存的方案不受影响'); }
