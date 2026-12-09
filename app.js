@@ -12,7 +12,9 @@ const icons = {
   trash:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13m-8 4v5m4-5v5',
   settings:'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4',
   edit:'m4 15-1 6 6-1L21 8l-5-5zM13 6l5 5',close:'m6 6 12 12M18 6 6 18',
-  shelf:'M4 5h16v14H4zM4 10h16M4 15h16'
+  shelf:'M4 5h16v14H4zM4 10h16M4 15h16',
+  cube:'M12 3 20 7.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12 4 7.5',
+  sync:'M20 11a8 8 0 0 0-14.3-4.9L4 8m0-5v5h5M4 13a8 8 0 0 0 14.3 4.9L20 16m0 5v-5h-5'
 };
 const icon = name => '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[name]+'"/></svg>';
 document.querySelectorAll('[data-icon]').forEach(el => el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon)));
@@ -1469,8 +1471,9 @@ function png(){
 }
 function exportMenu(){
   if (draw) return toast('请先完成或取消当前绘制');
-  modal('导出当前方案','<div class="modal-body"><p class="hint">PNG 适合分享和打印。JSON 包含方案及货架库，可再次导入编辑。</p></div>',
-    foot('<button id="json-export" data-testid="btn-export-json" class="outline">'+icon('download')+'导出 JSON</button><button id="png-export" data-testid="btn-export-png" class="primary">'+icon('download')+'导出 PNG</button>'));
+  modal('导出当前方案','<div class="modal-body"><p class="hint">PNG 适合分享和打印。JSON 包含方案及货架库，可再次导入编辑。「导入建模设计」会把场地和货架送到三维建模，与模型库同名的货架自动换成真实模型。</p></div>',
+    foot('<button id="json-export" data-testid="btn-export-json" class="outline">'+icon('download')+'导出 JSON</button><button id="png-export" data-testid="btn-export-png" class="primary">'+icon('download')+'导出 PNG</button><button id="model-export" data-testid="btn-export-3d" class="primary studio">'+icon('cube')+'导入建模设计</button>'));
+  $('model-export').onclick=()=>sendToStudio($('model-export'));
   $('json-export').onclick=()=>{
     jsonDownload({version:1,plan:plan(),library:state.library},plan().name);
     dialog.close();
@@ -1616,6 +1619,35 @@ async function readFile(input,libraryOnly){
     toast(libraryOnly?'货架库格式无效，请检查名称、尺寸和颜色':'方案文件格式无效');
   }
 }
+// ---- 建模设计（卖场设计工作台）联动 ----
+const STUDIO_ORIGIN='https://studio.43-160-244-25.sslip.io';
+const normalizeName=value=>String(value??'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
+function studioPayload(p,libraryEntries){
+  const fixtures=p.fixtures.map(f=>({
+    name:f.name,width:f.width,depth:f.depth,x:round(f.x),y:round(f.y),rotation:round(((f.rotation%360)+360)%360),color:f.color,
+    ...(f.shape && f.shape!=='rect' ? {shape:f.shape} : {}),
+    ...(f.shape==='triangle' ? {variant:f.variant} : {}),
+    ...(f.shape==='polygon' ? {points:f.points.map(({x,y})=>({x,y}))} : {})
+  }));
+  return {version:1,source:'floor-plan',plan:{name:p.name,kind:p.kind,points:p.points.map(({x,y})=>({x,y})),fixtures},library:libraryEntries};
+}
+function base64url(text){
+  const bytes=new TextEncoder().encode(text);
+  let binary='';
+  for (let i=0;i<bytes.length;i+=0x8000) binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+  return btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+function missingModelEntries(models,libraryEntries){
+  const known=new Set(libraryEntries.map(type=>normalizeName(type.name)));
+  const added=[];
+  for (const model of models) {
+    const key=normalizeName(model.name);
+    if (!key || known.has(key) || !(model.width>0) || !(model.depth>0)) continue;
+    known.add(key);
+    added.push({id:'model-'+model.id,name:String(model.name).slice(0,60),width:Math.round(model.width),depth:Math.round(model.depth),color:colors[(libraryEntries.length+added.length)%colors.length]});
+  }
+  return added;
+}
 $('new-btn').onclick=newVenue;
 $('plans-btn').onclick=planList;
 $('export-btn').onclick=exportMenu;
@@ -1733,3 +1765,58 @@ new ResizeObserver(()=>{
 save();
 refresh();
 fitView();
+
+async function fetchWithTimeout(url,options={},ms=8000){
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),ms);
+  try { return await fetch(url,{...options,signal:controller.signal}); }
+  finally { clearTimeout(timer); }
+}
+let studioBase=null;
+async function detectStudio(){
+  if (studioBase!==null) return studioBase;
+  if (location.protocol.startsWith('http') && !location.hostname.endsWith('github.io')) {
+    try {
+      const res=await fetchWithTimeout('/api/health',{cache:'no-store'},3000);
+      if (res.ok && (await res.json()).ok) return studioBase='';
+    } catch {}
+  }
+  return studioBase=STUDIO_ORIGIN;
+}
+async function sendToStudio(button){
+  if (draw) return toast('请先完成或取消当前绘制');
+  const payload=studioPayload(plan(),state.library);
+  button.disabled=true;
+  toast('正在打开建模设计…');
+  const base=await detectStudio();
+  try {
+    const res=await fetchWithTimeout(base+'/api/plans',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)},12000);
+    const body=await res.json().catch(()=>({}));
+    if (!res.ok || !body.url) throw new Error(body.message||'上传失败');
+    location.assign(base+body.url);
+  } catch {
+    // 离线或跨域失败时，把方案放在网址里直接带过去
+    location.assign((base||STUDIO_ORIGIN)+'/model/#plan='+base64url(JSON.stringify(payload)));
+  } finally {
+    button.disabled=false;
+  }
+}
+async function syncModelLibrary(manual){
+  try {
+    const base=await detectStudio();
+    if (base!=='') { if (manual) toast('只有在卖场设计工作台网站里才能同步模型库'); return; }
+    const res=await fetchWithTimeout('/api/models?kind=fixture',{cache:'no-store'});
+    if (!res.ok) throw new Error();
+    const added=missingModelEntries(await res.json(),state.library);
+    if (added.length) change(()=>state.library.push(...added));
+    if (manual || added.length) toast(added.length?'已从模型库同步 '+added.length+' 个货架':'货架库已包含模型库里的全部模型');
+  } catch {
+    if (manual) toast('同步模型库失败，请检查网络');
+  }
+}
+$('sync-library').onclick=()=>syncModelLibrary(true);
+detectStudio().then(base=>{
+  if (base!=='') return;
+  $('sync-library').hidden=false;
+  syncModelLibrary(false);
+});

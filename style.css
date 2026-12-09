@@ -173,3 +173,6 @@ dialog::backdrop{background:#16274764}
 #fixture-shape-preview{display:grid;place-items:center;height:90px;margin-top:12px;background:var(--soft);border-radius:8px}
 #fixture-shape-preview svg{width:140px;height:74px}
 .ellipse-option{display:flex;align-items:center;gap:8px;min-height:44px}
+.library-footer{flex-wrap:wrap;gap:6px}
+.library-footer [hidden]{display:none}
+.modal-foot button.studio{background:#0f8a63;border-color:#0f8a63}
