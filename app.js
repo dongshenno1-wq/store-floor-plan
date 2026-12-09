@@ -1,6 +1,8 @@
 'use strict';
 
 const $ = id => document.getElementById(id);
+const compactQuery = typeof matchMedia==='function' ? matchMedia('(max-width:820px), (max-height:500px) and (pointer:coarse)') : {matches:false,addEventListener(){}};
+const isCompact = () => compactQuery.matches;
 const icons = {
   layout:'M3 3h18v18H3zM3 9h18m-7 0v12', folder:'M3 6h7l2 2h9v12H3z',
   upload:'M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6',download:'M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5',
@@ -14,6 +16,7 @@ const icons = {
   edit:'m4 15-1 6 6-1L21 8l-5-5zM13 6l5 5',close:'m6 6 12 12M18 6 6 18',
   shelf:'M4 5h16v14H4zM4 10h16M4 15h16',
   cube:'M12 3 20 7.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12 4 7.5',
+  menu:'M4 6h16M4 12h16M4 18h16',
   sync:'M20 11a8 8 0 0 0-14.3-4.9L4 8m0-5v5h5M4 13a8 8 0 0 0 14.3 4.9L20 16m0 5v-5h-5'
 };
 const icon = name => '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[name]+'"/></svg>';
@@ -761,6 +764,7 @@ function properties(){
     '<button id="select-venue" class="outline">'+(p.kind==='polygon'?'选择场地顶点':'选择场地')+'</button></div>';
   $('properties-close').onclick = () => {
     $('properties').classList.remove('open');
+    if (isCompact()) return;
     selection=null;
     render();
     properties();
@@ -776,6 +780,7 @@ function properties(){
     const [x,y,width,depth,angle]=values;
     if (!validLength(width) || !validLength(depth)) return toast('请输入有效尺寸');
     change(()=>Object.assign(f,{name,x,y,...resizedShape(f,width,depth),rotation:angle%360,color:$('placed-c').value}));
+    if (isCompact()) $('properties').classList.remove('open');
   };
 }
 function library(){
@@ -1279,8 +1284,10 @@ svg.addEventListener('pointerdown',event=>{
   const edge=target.closest('[data-edge]')?.dataset.edge;
   const angle=target.closest('[data-angle]')?.dataset.angle;
   const fixture=plan().fixtures.find(f=>f.id===item);
-  const node=vertex===undefined ? fixture : plan().points[Number(vertex)];
+  const touchPan=event.pointerType==='touch' && !draw && fixture && selection!==fixture.id;
+  const node=touchPan ? undefined : vertex===undefined ? fixture : plan().points[Number(vertex)];
   gesture={
+    tapItem:touchPan?fixture.id:undefined,
     kind:draw?'draw':node?'move':'pan', point, start:world(point),
     origin:node?{x:node.x,y:node.y}:{x:camera.x,y:camera.y},
     vertex, edge, angle, item, node, venue:!!target.closest('[data-venue]'),
@@ -1397,7 +1404,7 @@ function endPointer(event){
     } else if (g.edge!==undefined) {
       geometryEditor(Number(g.edge),true);
     } else if (g.kind==='pan') {
-      selection=g.venue?'venue':null;
+      selection=g.tapItem??(g.venue?'venue':null);
       properties();
     }
   }
@@ -1681,7 +1688,7 @@ $('library-btn').onclick=()=>{
   const panel=$('library-panel');
   panel.classList.toggle('open');
   $('properties').classList.remove('open');
-  if (matchMedia('(min-width:701px)').matches) $('add-type').focus();
+  if (!isCompact()) $('add-type').focus();
 };
 $('selection-bar').onclick=event=>{
   const f=selectedFixture();
@@ -1690,7 +1697,7 @@ $('selection-bar').onclick=event=>{
   if (action==='properties') {
     $('library-panel').classList.remove('open');
     $('properties').classList.add('open');
-    $('placed-name').focus();
+    if (!isCompact()) $('placed-name').focus();
   } else if (action==='rotate') change(()=>f.rotation=(f.rotation+90)%360);
   else if (action==='duplicate') change(()=>{
     const copy=fixture(f,f.x,f.y,f.rotation);
@@ -1815,6 +1822,43 @@ async function syncModelLibrary(manual){
   }
 }
 $('sync-library').onclick=()=>syncModelLibrary(true);
+// ---- 手机端：底部抽屉、菜单、遮罩 ----
+const sheets=[$('library-panel'),$('properties')];
+function syncSheets(opened){
+  if (isCompact() && opened?.classList.contains('open')) sheets.forEach(s=>s!==opened&&s.classList.remove('open'));
+  const any=isCompact() && sheets.some(s=>s.classList.contains('open'));
+  $('sheet-backdrop').hidden=!any;
+  document.body.classList.toggle('sheet-open',any);
+}
+const sheetObserver=new MutationObserver(records=>syncSheets(records.map(r=>r.target).find(t=>t.classList.contains('open'))));
+sheets.forEach(s=>sheetObserver.observe(s,{attributes:true,attributeFilter:['class']}));
+compactQuery.addEventListener('change',()=>{ closeMenu(); syncSheets(); });
+function closeSheets(){ sheets.forEach(s=>s.classList.remove('open')); }
+$('sheet-backdrop').onclick=closeSheets;
+$('library-close').onclick=closeSheets;
+$('info-btn').onclick=()=>{
+  const open=$('properties').classList.contains('open');
+  $('library-panel').classList.remove('open');
+  $('properties').classList.toggle('open',!open);
+};
+function closeMenu(){
+  $('top-menu').classList.remove('open');
+  $('menu-btn').setAttribute('aria-expanded','false');
+}
+$('menu-btn').onclick=event=>{
+  event.stopPropagation();
+  const open=$('top-menu').classList.toggle('open');
+  $('menu-btn').setAttribute('aria-expanded',String(open));
+};
+$('top-menu').addEventListener('click',closeMenu);
+document.addEventListener('click',event=>{
+  if (!event.target.closest('#top-menu,#menu-btn')) closeMenu();
+});
+document.addEventListener('keydown',event=>{
+  if (event.key!=='Escape' || dialog.open) return;
+  closeMenu();
+  closeSheets();
+});
 detectStudio().then(base=>{
   if (base!=='') return;
   $('sync-library').hidden=false;
