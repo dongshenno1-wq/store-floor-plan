@@ -80,8 +80,27 @@ function defaultLibrary(){
 function rectangle(width,length){
   return [{x:0,y:0},{x:width,y:0},{x:width,y:length},{x:0,y:length}];
 }
-function createPlan(name,points,kind){
-  return {id:uid(),name,points,kind,fixtures:[],grid:true,snap:true,step:100,showGaps:false,...(kind==='polygon' ? {showAngles:true} : {})};
+// 圆形场地：kind:'circle' + diameter(mm)。points 保存 120 边形近似轮廓（旧版本、建模设计联动、间距计算都当多边形处理），
+// 画布上按真圆绘制、面积按 π·r² 计算。
+const CIRCLE_SEGMENTS=120;
+function circlePoints(diameter,left=0,top=0){
+  const r=diameter/2, fix=v=>Math.round(v*1e6)/1e6;
+  return Array.from({length:CIRCLE_SEGMENTS},(_,i)=>{
+    const a=2*Math.PI*i/CIRCLE_SEGMENTS;
+    return {x:fix(left+r+r*Math.cos(a)),y:fix(top+r+r*Math.sin(a))};
+  });
+}
+const isCircle=p=>p.kind==='circle';
+function circleDiameter(p){
+  if (Number.isFinite(p.diameter) && p.diameter>0) return p.diameter;
+  const b=bounds(p.points);
+  return b.right-b.left;
+}
+function planArea(p){
+  return isCircle(p) ? Math.PI*Math.pow(circleDiameter(p)/2,2)/1e6 : area(p.points);
+}
+function createPlan(name,points,kind,diameter){
+  return {id:uid(),name,points,kind,...(kind==='circle' ? {diameter} : {}),fixtures:[],grid:true,snap:true,step:100,showGaps:false,...(kind==='polygon' ? {showAngles:true} : {})};
 }
 function fixture(type,x,y,rotation=0){
   return {id:uid(),name:type.name,width:type.width,depth:type.depth,color:type.color,...shapeFields(type),x,y,rotation};
@@ -464,7 +483,7 @@ function scaleMark(x,y,u){
   const label = length >= 1000 ? number(length/1000)+' m' : number(Math.round(length))+' mm';
   return '<g transform="translate('+x+' '+y+')" fill="#435775"><path d="M0 '+(-5*u)+'V0H'+length+'V'+(-5*u)+'" fill="none" stroke="#435775" stroke-width="'+1.5*u+'"/><text x="'+length/2+'" y="'+(-8*u)+'" text-anchor="middle" font-size="'+12*u+'">'+label+'</text></g>';
 }
-function dimension(a,b,u,side=1,gap=15,rotation=0,edge){
+function dimension(a,b,u,side=1,gap=15,rotation=0,edge,prefix=''){
   const dx=b.x-a.x,dy=b.y-a.y, length=Math.hypot(dx,dy);
   if (!length) return '';
   const offsetX=side*dy/length*u*gap, offsetY=-side*dx/length*u*gap;
@@ -472,7 +491,7 @@ function dimension(a,b,u,side=1,gap=15,rotation=0,edge){
   const orientation=((angle+rotation)%360+360)%360;
   if (orientation>90 && orientation<=270) angle+=180;
   const x=(a.x+b.x)/2+offsetX,y=(a.y+b.y)/2+offsetY;
-  const label=number(length)+' mm';
+  const label=prefix+number(length)+' mm';
   const hit=edge===undefined ? '' :
     '<path d="M'+a.x+' '+a.y+'L'+b.x+' '+b.y+'" fill="none" stroke="transparent" stroke-width="'+44*u+'" pointer-events="stroke"/>'+
     labelHit(x,y,u,label,angle);
@@ -731,9 +750,17 @@ function planGaps(p,u,exporting){
 }
 function planMarkup(p,u,exporting=false){
   const venueSelected=!exporting && selection==='venue';
-  const outline='<polygon data-venue="true" points="'+path(p.points)+'" fill="'+(exporting?'#fff':'#ffffffac')+'" stroke="'+(venueSelected?'#2859e9':'#405880')+'" stroke-width="'+2*u+'"/>';
+  const circle=isCircle(p), cb=bounds(p.points), diameter=circleDiameter(p);
+  const venueAttrs='data-venue="true" fill="'+(exporting?'#fff':'#ffffffac')+'" stroke="'+(venueSelected?'#2859e9':'#405880')+'" stroke-width="'+2*u+'"';
+  const cx=cb.left+diameter/2, cy=cb.top+diameter/2, mark=12*u;
+  const outline=circle ?
+    '<circle '+venueAttrs+' cx="'+cx+'" cy="'+cy+'" r="'+diameter/2+'"/>' :
+    '<polygon '+venueAttrs+' points="'+path(p.points)+'"/>';
   const polygon=p.kind==='polygon', winding=Math.sign(signedArea(p.points));
-  const dimensions=(polygon?p.points.map((_,i)=>i):[0,3]).map(i =>
+  const dimensions=circle ?
+    dimension({x:cb.left,y:cb.top},{x:cb.left+diameter,y:cb.top},u,1,15,0,undefined,'Ø ')+
+    '<path pointer-events="none" d="M'+(cx-mark)+' '+cy+'H'+(cx+mark)+'M'+cx+' '+(cy-mark)+'V'+(cy+mark)+'" stroke="#9aa9c2" stroke-width="'+u+'" fill="none"/>' :
+    (polygon?p.points.map((_,i)=>i):[0,3]).map(i =>
     dimension(p.points[i],p.points[(i+1)%p.points.length],u,winding,15,0,polygon && !exporting ? i : undefined)).join('');
   const angles=polygon && p.showAngles!==false ? p.points.map((_,i)=>angleMarkup(p.points,i,u,winding,exporting)).join('') : '';
   const handles=venueSelected && polygon ? p.points.map((point,i) =>
@@ -796,8 +823,10 @@ function properties(){
     field('宽 · mm','placed-w',f.width,positive)+field('深 · mm','placed-d',f.depth,positive)+
     field('旋转 · °','placed-r',f.rotation,'type="number" step="any" required')+field('颜色','placed-c',f.color,'type="color"')+
     '</div><p class="hint">坐标以形状外接框中心为准。选中货架显示四向间距，底部「间距」可查看全场相邻货架。</p><button class="primary">应用属性</button></form>' :
-    head('场地信息')+'<div class="property-content"><p class="muted">'+(p.kind==='rect'?'矩形场地':'多边形场地')+'</p><div class="metrics">'+
-    metric('场地面积',number(area(p.points))+' m²')+metric('已放货架',p.fixtures.length+' 件')+
+    head('场地信息')+'<div class="property-content"><p class="muted">'+(p.kind==='rect'?'矩形场地':isCircle(p)?'圆形场地 · 直径 '+number(circleDiameter(p))+' mm':'多边形场地')+'</p>'+
+    (isCircle(p)?'<form id="circle-form"><div class="fields">'+field('直径 · mm','venue-diameter',round(circleDiameter(p)),'type="number" min="1" max="1000000000" step="any" required data-testid="venue-diameter-edit"')+'</div><button class="outline" data-testid="btn-apply-diameter" style="margin:8px 0 12px">应用直径</button></form>':'')+
+    '<div class="metrics">'+
+    metric('场地面积',number(planArea(p))+' m²')+metric('已放货架',p.fixtures.length+' 件')+
     metric('外接宽度',number(b.right-b.left)+' mm')+metric('外接长度',number(b.bottom-b.top)+' mm')+
     '</div><p class="hint">'+(p.kind==='polygon'?'点击边长可改长度，点击顶点可改内角。选中场地后可拖动顶点。':'点击货架后，可拖动调整位置。')+' 选中货架显示四向间距，底部「间距」可查看全场相邻货架。</p>'+
     '<button id="select-venue" class="outline">'+(p.kind==='polygon'?'选择场地顶点':'选择场地')+'</button></div>';
@@ -810,6 +839,13 @@ function properties(){
   };
   if (!f) {
     $('select-venue').onclick=()=>{selection='venue';$('properties').classList.remove('open');render();};
+    if ($('circle-form')) $('circle-form').onsubmit=event=>{
+      event.preventDefault();
+      const d=$('venue-diameter').valueAsNumber;
+      if (!Number.isFinite(d) || d<1 || d>1e9) return toast('请输入 1 mm 以上的有效直径');
+      const old=bounds(p.points);
+      change(()=>{p.diameter=d;p.points=circlePoints(d,old.left,old.top);});
+    };
     return;
   }
   $('properties-form').onsubmit = event => {
@@ -839,7 +875,7 @@ function refresh(){
   const p=plan();
   if (selection!=='venue' && !selectedFixture()) selection=null;
   $('plan-name').textContent=p.name;
-  $('plan-area').textContent=number(area(p.points))+' m²';
+  $('plan-area').textContent=number(planArea(p))+' m²';
   $('grid-btn').setAttribute('aria-pressed',p.grid);
   $('snap-btn').setAttribute('aria-pressed',p.snap);
   $('btn-toggle-gaps').setAttribute('aria-pressed',p.showGaps===true);
@@ -896,9 +932,9 @@ function activate(p){
   draw=null;
   $('properties').classList.remove('open');
 }
-function addPlan(name,points,kind){
+function addPlan(name,points,kind,diameter){
   normalize(points);
-  const p=createPlan(name,points,kind);
+  const p=createPlan(name,points,kind,diameter);
   change(()=>{state.plans.push(p);activate(p);},true);
 }
 function vertexEditor(table,prefix,limit,onUpdate=()=>{}){
@@ -963,9 +999,11 @@ function vertexEditor(table,prefix,limit,onUpdate=()=>{}){
 }
 function newVenue(){
   if (draw) return toast('请先完成或取消当前绘制');
-  modal('建立新场地','<form id="venue-form"><div class="modal-body"><div class="tabs"><button type="button" id="tab-rect" class="active">矩形</button><button type="button" id="tab-poly" data-testid="tab-polygon">多边形</button></div>'+
+  modal('建立新场地','<form id="venue-form"><div class="modal-body"><div class="tabs"><button type="button" id="tab-rect" class="active" data-testid="tab-rect">矩形</button><button type="button" id="tab-circle" data-testid="tab-circle">圆形</button><button type="button" id="tab-poly" data-testid="tab-polygon">多边形</button></div>'+
     field('场地名称','venue-name','新卖场','maxlength="100" required data-testid="venue-name"')+
     '<div id="rect-fields" class="fields">'+field('宽 · mm','venue-width',9000,positive+' data-testid="venue-width"')+field('长 · mm','venue-length',14000,positive+' data-testid="venue-length"')+'</div>'+
+    '<div id="circle-fields" class="fields" hidden>'+field('直径 · mm','venue-diameter',9000,'type="number" min="1" max="1000000000" step="any" required data-testid="venue-diameter" disabled')+'</div>'+
+    '<p id="circle-hint" class="hint" hidden>圆形场地按直径建立，面积按 π·r² 计算；货架摆放方式与矩形场地相同。</p>'+
     '<div id="poly-fields" hidden><p class="hint">按边界顺序输入坐标，或在画布上点选顶点。</p><div class="row-actions"><button type="button" id="shape-l" class="outline">L形</button><button type="button" id="shape-t" class="outline">凸形</button><button type="button" id="draw-start" class="outline">在画布上绘制</button></div><div class="vertex-scroll"><table class="vertex-table"><thead><tr><th>顶点 X</th><th>Y</th><th>边长 mm</th><th>内角 °</th><th></th></tr></thead><tbody id="vertex-rows"></tbody></table></div><button type="button" id="add-vertex">'+icon('plus')+'添加顶点</button></div></div>'+
     foot('<button type="submit" class="primary" data-testid="btn-create-venue">建立场地</button>')+'</form>');
   let kind='rect';
@@ -978,15 +1016,20 @@ function newVenue(){
   applyShape(shapes.L);
   function tab(next){
     kind=next;
-    const polygon=kind==='polygon';
-    $('rect-fields').hidden=polygon;
+    const polygon=kind==='polygon', circle=kind==='circle';
+    $('rect-fields').hidden=polygon||circle;
+    $('circle-fields').hidden=!circle;
+    $('circle-hint').hidden=!circle;
     $('poly-fields').hidden=!polygon;
-    $('venue-width').disabled=polygon;
-    $('venue-length').disabled=polygon;
-    $('tab-rect').classList.toggle('active',!polygon);
+    $('venue-width').disabled=polygon||circle;
+    $('venue-length').disabled=polygon||circle;
+    $('venue-diameter').disabled=!circle;
+    $('tab-rect').classList.toggle('active',kind==='rect');
+    $('tab-circle').classList.toggle('active',circle);
     $('tab-poly').classList.toggle('active',polygon);
   }
   $('tab-rect').onclick=()=>tab('rect');
+  $('tab-circle').onclick=()=>tab('circle');
   $('tab-poly').onclick=()=>tab('polygon');
   $('shape-l').onclick=()=>applyShape(shapes.L);
   $('shape-t').onclick=()=>applyShape(shapes.T);
@@ -1008,10 +1051,13 @@ function newVenue(){
     event.preventDefault();
     const name=$('venue-name').value.trim();
     if (!name) return toast('请输入场地名称');
-    const points=kind==='rect' ? rectangle($('venue-width').valueAsNumber,$('venue-length').valueAsNumber) : coordinates();
+    const diameter=kind==='circle' ? $('venue-diameter').valueAsNumber : undefined;
+    if (kind==='circle' && !(Number.isFinite(diameter) && diameter>=1 && diameter<=1e9)) return toast('请输入 1 mm 以上的有效直径');
+    const points=kind==='rect' ? rectangle($('venue-width').valueAsNumber,$('venue-length').valueAsNumber) :
+      kind==='circle' ? circlePoints(diameter) : coordinates();
     if (!points.every(p=>[p.x,p.y].every(n=>Number.isFinite(n)&&Math.abs(n)<=1e9)) || !validPolygon(points)) return toast('请输入有效坐标，边线不能交叉');
     dialog.close();
-    addPlan(name,points,kind);
+    addPlan(name,points,kind,diameter);
   };
 }
 function typeOptions(labels,prefix,active){
@@ -1213,8 +1259,11 @@ function offsetToFreeSpot(entries){
     box.right+x<=other.left+snapEpsilon || box.left+x>=other.right-snapEpsilon ||
     box.bottom+y<=other.top+snapEpsilon || box.top+y>=other.bottom-snapEpsilon);
   if (free(0,0)) return;
+  const circle=isCircle(p), cr=(venue.right-venue.left)/2, ccx=venue.left+cr, ccy=venue.top+cr;
+  const inCircle=(x,y)=>Math.hypot(x-ccx,y-ccy)<=cr+snapEpsilon;
   const inside=(x,y)=>box.left+x>=venue.left && box.right+x<=venue.right &&
-    box.top+y>=venue.top && box.bottom+y<=venue.bottom;
+    box.top+y>=venue.top && box.bottom+y<=venue.bottom &&
+    (!circle || [[box.left,box.top],[box.right,box.top],[box.left,box.bottom],[box.right,box.bottom]].every(([px,py])=>inCircle(px+x,py+y)));
   const step=Math.max(150,Math.ceil(Math.max(box.right-box.left,box.bottom-box.top)/16));
   let fallback;
   function move(x,y){
@@ -1598,9 +1647,12 @@ function cleanPlan(entry){
   if (!validPolygon(points)) throw Error();
   const b=bounds(points);
   const rect=rectangle(b.right-b.left,b.bottom-b.top);
-  const kind=entry.kind==='rect' && points.length===4 && rect.every(c=>points.some(p=>c.x+b.left===p.x && c.y+b.top===p.y))?'rect':'polygon';
+  const diameter=Number(entry.diameter);
+  const kind=entry.kind==='rect' && points.length===4 && rect.every(c=>points.some(p=>c.x+b.left===p.x && c.y+b.top===p.y))?'rect':
+    entry.kind==='circle' && diameter>=1 && diameter<=1e9 ? 'circle' : 'polygon';
   if (kind==='rect') points=rect.map(p=>({x:p.x+b.left,y:p.y+b.top}));
-  const p=createPlan(cleanName(entry.name),points,kind);
+  if (kind==='circle') points=circlePoints(diameter,b.left,b.top);
+  const p=createPlan(cleanName(entry.name),points,kind,diameter);
   p.fixtures=entry.fixtures.map(f=>({...cleanType(f),x:finite(f.x),y:finite(f.y),rotation:finite(f.rotation??0)%360}));
   normalize(points,p.fixtures);
   p.grid=entry.grid!==false;
@@ -1675,7 +1727,7 @@ function studioPayload(p,libraryEntries){
     ...(f.shape==='triangle' ? {variant:f.variant} : {}),
     ...(f.shape==='polygon' ? {points:f.points.map(({x,y})=>({x,y}))} : {})
   }));
-  return {version:1,source:'floor-plan',plan:{name:p.name,kind:p.kind,points:p.points.map(({x,y})=>({x,y})),fixtures},library:libraryEntries};
+  return {version:1,source:'floor-plan',plan:{name:p.name,kind:p.kind,...(isCircle(p)?{diameter:circleDiameter(p)}:{}),points:p.points.map(({x,y})=>({x,y})),fixtures},library:libraryEntries};
 }
 function base64url(text){
   const bytes=new TextEncoder().encode(text);

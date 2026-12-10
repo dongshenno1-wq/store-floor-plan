@@ -121,5 +121,26 @@ assert.equal(normalizeName('ＺａａＧ饰品台'),normalizeName('zaag饰品台
 const synced=missingModelEntries([{id:'a',name:'三层架',width:1200,depth:400},{id:'b',name:'收银台',width:800,depth:400},{id:'c',name:'无尺寸'}],[{name:' 三层架 '}]);
 assert.equal(synced.length,1);
 assert.equal(synced[0].name,'收银台');
+
+// 圆形场地
+const cpts=circlePoints(9000);
+assert.equal(cpts.length,120);
+assert.ok(validPolygon(cpts));
+close(bounds(cpts).left,0);close(bounds(cpts).top,0);close(bounds(cpts).right,9000);close(bounds(cpts).bottom,9000);
+const cp=createPlan('圆',cpts,'circle',9000);
+eq([cp.kind,cp.diameter],['circle',9000]);
+close(planArea(cp),Math.PI*4.5*4.5);
+assert.ok(Math.abs(planArea(cp)-area(cpts))/planArea(cp)<.001);
+assert.match(planMarkup(cp,1,false),/<circle data-venue="true"[^>]*r="4500"/);
+assert.match(planMarkup(cp,1,true),/Ø 9,?000 mm/);
+assert.match(planMarkup(cp,1,false),/Ø 9,?000 mm/);
+const cimp=cleanPlan(JSON.parse(JSON.stringify({...cp,fixtures:[{...fixture(preset('p-shelf'),4500,4500)}]})));
+eq([cimp.kind,cimp.diameter,cimp.points.length],['circle',9000,120]);
+const bad=cleanPlan({...JSON.parse(JSON.stringify(cp)),diameter:-3,fixtures:[]});
+assert.equal(bad.kind,'polygon');
+const oldRect=cleanPlan({name:'旧',kind:'rect',points:[{x:0,y:0},{x:5000,y:0},{x:5000,y:3000},{x:0,y:3000}],fixtures:[]});
+eq([oldRect.kind,oldRect.diameter,planArea(oldRect)],['rect',undefined,15]);
+assert.equal(studioPayload(cp,state.library).plan.kind,'circle');
+assert.equal(studioPayload(cp,state.library).plan.points.length,120);
 console.log('Geometry, imports, snapping, gap rendering, and vertex editing passed.');
 `, {document,assert,console,localStorage:{getItem:()=>null},crypto:require('node:crypto').webcrypto});
