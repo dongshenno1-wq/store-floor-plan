@@ -37,83 +37,22 @@ function shapeFields(type){
   };
 }
 const colors = ['#b3c9fc','#a2e5d0','#fbd2a4','#d5c0fa','#f5bcca','#f3df94','#a6dbe9','#536682'];
-// 货架预设：名称必须与建模设计网站的模型库完全一致，「导入建模设计」才能按名称对应真实模型。
-// 尺寸 = 模型库尺寸 (mm，宽×深)。PRESET_VERSION 变化时，已保存的货架库会换成新预设（已保存的平面图方案不受影响）。
-const PRESET_VERSION = 2;
-const polygonPreset = (name,color,points,id) => {
-  const xs=points.map(p=>p.x), ys=points.map(p=>p.y);
-  return {id,name,width:Math.max(...xs)-Math.min(...xs),depth:Math.max(...ys)-Math.min(...ys),color,shape:'polygon',points};
-};
-const defaultFixtures = [
-  {id:'p-rear',name:'白T流水台-后桌',width:1170,depth:405,color:colors[2]},
-  {id:'p-front',name:'白T流水台-前桌',width:970,depth:400,color:colors[4]},
-  {id:'p-sugan1',name:'速干单杆',width:1200,depth:496,color:colors[0]},
-  {id:'p-sugan2',name:'速干双杆',width:1200,depth:976,color:colors[5]},
-  {id:'p-dangan',name:'单杆',width:1200,depth:506,color:colors[3]},
-  {id:'p-shuanggan',name:'双杆',width:1200,depth:986,color:colors[6]},
-  {id:'p-shelf',name:'三层架',width:1200,depth:400,color:colors[0]},
-  {id:'p-shelf-empty',name:'三层架-空',width:1200,depth:400,color:colors[6]},
-  {id:'p-bags',name:'包包三层架',width:2000,depth:2000,color:colors[1]},
-  {id:'p-bagtable',name:'包包流水台',width:2340,depth:750,color:colors[4]},
-  {id:'p-bagtable-kk',name:'包包流水台亚庇',width:2000,depth:1200,color:colors[2]},
-  {id:'p-cart-tee',name:'白t花车',width:1130,depth:700,color:colors[1]},
-  {id:'p-cart-rk',name:'包包rk花车',width:1130,depth:700,color:colors[5]},
-  {id:'p-cart-dwd',name:'包包dwd花车',width:1130,depth:700,color:colors[6]},
-  {id:'p-zaag-stand',name:'zaag展台',width:1070,depth:600,color:colors[3]},
-  polygonPreset('zaag转角',colors[0],[{x:0,y:-300.5},{x:-424.25,y:123.75},{x:-247.5,y:300.5},{x:247.5,y:300.5},{x:424.25,y:123.75}],'p-zaag-corner'),
-  {id:'p-counter',name:'收银台',width:800,depth:400,color:colors[2]},
-  {id:'p-fitting',name:'试衣间',width:1000,depth:1000,color:colors[1]},
-  {id:'p-lightbox',name:'灯箱',width:923,depth:923,color:colors[5]}
-];
-// 流水台组合：后桌 = 前桌中心 + (0,+347.5mm)（模型坐标，后桌在前桌身后）；平面图 y 轴向下，所以后桌 offsetY 为负。
-// 偏移以组合外框中心为原点：外框深 750 → 前桌 +175，后桌 −172.5。
-const preset = id => defaultFixtures.find(entry=>entry.id===id);
-const retiredPresetNames = ['流水台','流水台后桌','流水台前桌','流水台1组','流水台2组','流水台3组','ZaaG饰品台','花车','单杆-速干','双杆-速干'];
-function defaultLibrary(){
-  const member=(id,offsetX,offsetY)=>{const {name,width,depth,color}=preset(id); return {name,width,depth,color,offsetX,offsetY};};
-  return [
-    {id:'g-baiT-1',name:'白T流水台 1组',members:[member('p-rear',0,-172.5),member('p-front',0,175)]},
-    {id:'g-baiT-2',name:'白T流水台 2组',members:[member('p-rear',-585,-172.5),member('p-rear',585,-172.5),member('p-front',-485,175),member('p-front',485,175)]},
-    ...clone(defaultFixtures)
-  ];
-}
+const PRESET_VERSION = 3;
+// 仅用于清理浏览器中此前保存的内置预设。
+const retiredPresetIds = new Set(["p-rear","p-front","p-sugan1","p-sugan2","p-dangan","p-shuanggan","p-shelf","p-shelf-empty","p-bags","p-bagtable","p-bagtable-kk","p-cart-tee","p-cart-rk","p-cart-dwd","p-zaag-stand","p-zaag-corner","p-counter","p-fitting","p-lightbox","g-baiT-1","g-baiT-2"]);
+const retiredPresetNames = new Set(["白t流水台-后桌","白t流水台-前桌","速干单杆","速干双杆","单杆","双杆","三层架","三层架-空","包包三层架","包包流水台","包包流水台亚庇","白t花车","包包rk花车","包包dwd花车","zaag展台","收银台","试衣间","灯箱","白t流水台1组","白t流水台2组","zaag转角","流水台","流水台后桌","流水台前桌","流水台1组","流水台2组","流水台3组","zaag饰品台","花车","单杆-速干","双杆-速干"]);
 function rectangle(width,length){
   return [{x:0,y:0},{x:width,y:0},{x:width,y:length},{x:0,y:length}];
 }
-// 圆形场地：kind:'circle' + diameter(mm)。points 保存 120 边形近似轮廓（旧版本、建模设计联动、间距计算都当多边形处理），
-// 画布上按真圆绘制、面积按 π·r² 计算。
-const CIRCLE_SEGMENTS=120;
-function circlePoints(diameter,left=0,top=0){
-  const r=diameter/2, fix=v=>Math.round(v*1e6)/1e6;
-  return Array.from({length:CIRCLE_SEGMENTS},(_,i)=>{
-    const a=2*Math.PI*i/CIRCLE_SEGMENTS;
-    return {x:fix(left+r+r*Math.cos(a)),y:fix(top+r+r*Math.sin(a))};
-  });
-}
-const isCircle=p=>p.kind==='circle';
-function circleDiameter(p){
-  if (Number.isFinite(p.diameter) && p.diameter>0) return p.diameter;
-  const b=bounds(p.points);
-  return b.right-b.left;
-}
-function planArea(p){
-  return isCircle(p) ? Math.PI*Math.pow(circleDiameter(p)/2,2)/1e6 : area(p.points);
-}
-function createPlan(name,points,kind,diameter){
-  return {id:uid(),name,points,kind,...(kind==='circle' ? {diameter} : {}),fixtures:[],grid:true,snap:true,step:100,showGaps:false,...(kind==='polygon' ? {showAngles:true} : {})};
+function createPlan(name,points,kind){
+  return {id:uid(),name,points,kind,fixtures:[],grid:true,snap:true,step:100,showGaps:false,...(kind==='polygon' ? {showAngles:true} : {})};
 }
 function fixture(type,x,y,rotation=0){
-  return {id:uid(),name:type.name,width:type.width,depth:type.depth,color:type.color,...shapeFields(type),x,y,rotation};
+  return {id:uid(),name:type.name,width:type.width,depth:type.depth,color:type.color,...shapeFields(type),...(type.modelId?{modelId:type.modelId}:{}),x,y,rotation};
 }
 function initialState(){
   const sample = createPlan('示例卖场',rectangle(14000,9000),'rect');
-  const at = (id,x,y,angle=0) => fixture(preset(id),x,y,angle);
-  sample.fixtures = [
-    at('p-shelf',1600,950),at('p-shelf',2800,950),at('p-shelf',4000,950),at('p-bags',2200,3450),
-    at('p-zaag-corner',7900,4750),at('p-zaag-stand',7309.6,4283.3,45),at('p-zaag-stand',8490.4,4283.3,135),
-    at('p-shelf',13000,2700,90),at('p-shelf',13000,4100,90),at('p-shelf',13000,5500,90),
-    at('p-rear',2500,6532.5),at('p-front',2500,6880),at('p-bags',11200,7370)
-  ];
+  sample.draft=true;
   return {plans:[sample],active:sample.id};
 }
 const storageKey = 'retail-floor-plan-v1';
@@ -128,18 +67,23 @@ if (!Array.isArray(state?.plans) || !state.plans.some(p => p.id === state.active
 }
 let presetsMigrated=false;
 if (!Array.isArray(state.library)) {
-  state.library=defaultLibrary();
+  state.library=[];
   state.presetVersion=PRESET_VERSION;
 } else if (state.presetVersion!==PRESET_VERSION) {
-  // 旧版预设 → 新版：去掉旧预设/已删除模型和同名条目，换成新预设；自己新建的货架保留，平面图方案不动。
-  const fresh=defaultLibrary();
-  const drop=new Set([...fresh.map(entry=>entry.name),...retiredPresetNames].map(name=>name.replace(/\s+/g,'').toLowerCase()));
-  state.library=[...fresh,...state.library.filter(entry=>!drop.has(String(entry.name).replace(/\s+/g,'').toLowerCase()))];
+  state.library=state.library.filter(entry=>{
+    const name=String(entry.name??'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
+    return !retiredPresetIds.has(entry.id) &&
+      !((Number(state.presetVersion)<2 || state.presetVersion==null || String(entry.id).startsWith('model-')) && retiredPresetNames.has(name));
+  });
   state.presetVersion=PRESET_VERSION;
   presetsMigrated=true;
 }
 const plan = () => state.plans.find(p => p.id === state.active);
 let selection = null;
+let addingAnchor = false;
+let cutAnchors = null;
+let categories = [], categoryModels = [];
+let categoryChannel = null;
 let draw = null;
 let toastTimer;
 const past = [], future = [];
@@ -161,7 +105,8 @@ function toast(message){
 function save(){
   try {
     localStorage.setItem(storageKey,JSON.stringify(state));
-    $('save-status').textContent = '已保存到本机';
+    $('save-status').textContent = plan().draft ? '草稿已保存到本机' : '已保存到本机';
+    return true;
   } catch {
     $('save-status').textContent = '本机保存失败，请导出备份';
   }
@@ -258,6 +203,46 @@ function normalize(points,fixtures=[]){
   points.forEach(p => {p.x-=left;p.y-=top;});
   fixtures.forEach(f => {f.x-=left;f.y-=top;});
   return {left,top};
+}
+function nearestBoundaryPoint(points,position,maxDistance){
+  let closest=null;
+  let best=maxDistance;
+  for (let i=0;i<points.length;i++) {
+    const a=points[i], b=points[(i+1)%points.length];
+    const dx=b.x-a.x, dy=b.y-a.y;
+    const ratio=Math.max(0,Math.min(1,((position.x-a.x)*dx+(position.y-a.y)*dy)/(dx*dx+dy*dy)));
+    const point={x:a.x+dx*ratio,y:a.y+dy*ratio};
+    const gap=distance(position,point);
+    if (gap<=best) { closest={i,point,a,b}; best=gap; }
+  }
+  return closest;
+}
+function insertBoundaryAnchor(points,position,maxDistance){
+  const closest=nearestBoundaryPoint(points,position,maxDistance);
+  if (!closest || distance(closest.a,closest.point)<.001 || distance(closest.b,closest.point)<.001) return null;
+  const result=points.slice();
+  result.splice(closest.i+1,0,closest.point);
+  return validPolygon(result)?result:null;
+}
+function clipVenue(points,start,end,keep){
+  const side=p=>(end.x-start.x)*(p.y-start.y)-(end.y-start.y)*(p.x-start.x);
+  const keepSide=Math.sign(side(keep));
+  if (!keepSide) return null;
+  const clipped=[];
+  const append=point=>{if (!clipped.length || distance(clipped.at(-1),point)>.001) clipped.push(point);};
+  let removed=false;
+  points.forEach((current,i)=>{
+    const next=points[(i+1)%points.length];
+    const a=side(current)*keepSide,b=side(next)*keepSide;
+    if (a>=0) append({...current});
+    else removed=true;
+    if ((a>0 && b<0)||(a<0 && b>0)) {
+      const t=a/(a-b);
+      append({x:current.x+(next.x-current.x)*t,y:current.y+(next.y-current.y)*t});
+    }
+  });
+  if (clipped.length>1 && distance(clipped[0],clipped.at(-1))<=.001) clipped.pop();
+  return removed && validPolygon(clipped)?clipped:null;
 }
 function validPolygon(points){
   if (points.length < 3 || points.length > 500 || area(points) <= 0) return false;
@@ -483,7 +468,7 @@ function scaleMark(x,y,u){
   const label = length >= 1000 ? number(length/1000)+' m' : number(Math.round(length))+' mm';
   return '<g transform="translate('+x+' '+y+')" fill="#435775"><path d="M0 '+(-5*u)+'V0H'+length+'V'+(-5*u)+'" fill="none" stroke="#435775" stroke-width="'+1.5*u+'"/><text x="'+length/2+'" y="'+(-8*u)+'" text-anchor="middle" font-size="'+12*u+'">'+label+'</text></g>';
 }
-function dimension(a,b,u,side=1,gap=15,rotation=0,edge,prefix=''){
+function dimension(a,b,u,side=1,gap=15,rotation=0,edge){
   const dx=b.x-a.x,dy=b.y-a.y, length=Math.hypot(dx,dy);
   if (!length) return '';
   const offsetX=side*dy/length*u*gap, offsetY=-side*dx/length*u*gap;
@@ -491,7 +476,7 @@ function dimension(a,b,u,side=1,gap=15,rotation=0,edge,prefix=''){
   const orientation=((angle+rotation)%360+360)%360;
   if (orientation>90 && orientation<=270) angle+=180;
   const x=(a.x+b.x)/2+offsetX,y=(a.y+b.y)/2+offsetY;
-  const label=prefix+number(length)+' mm';
+  const label=number(length)+' mm';
   const hit=edge===undefined ? '' :
     '<path d="M'+a.x+' '+a.y+'L'+b.x+' '+b.y+'" fill="none" stroke="transparent" stroke-width="'+44*u+'" pointer-events="stroke"/>'+
     labelHit(x,y,u,label,angle);
@@ -750,22 +735,18 @@ function planGaps(p,u,exporting){
 }
 function planMarkup(p,u,exporting=false){
   const venueSelected=!exporting && selection==='venue';
-  const circle=isCircle(p), cb=bounds(p.points), diameter=circleDiameter(p);
-  const venueAttrs='data-venue="true" fill="'+(exporting?'#fff':'#ffffffac')+'" stroke="'+(venueSelected?'#2859e9':'#405880')+'" stroke-width="'+2*u+'"';
-  const cx=cb.left+diameter/2, cy=cb.top+diameter/2, mark=12*u;
-  const outline=circle ?
-    '<circle '+venueAttrs+' cx="'+cx+'" cy="'+cy+'" r="'+diameter/2+'"/>' :
-    '<polygon '+venueAttrs+' points="'+path(p.points)+'"/>';
+  const outline='<polygon data-venue="true" points="'+path(p.points)+'" fill="'+(exporting?'#fff':'#ffffffac')+'" stroke="'+(venueSelected?'#2859e9':'#405880')+'" stroke-width="'+2*u+'"/>';
   const polygon=p.kind==='polygon', winding=Math.sign(signedArea(p.points));
-  const dimensions=circle ?
-    dimension({x:cb.left,y:cb.top},{x:cb.left+diameter,y:cb.top},u,1,15,0,undefined,'Ø ')+
-    '<path pointer-events="none" d="M'+(cx-mark)+' '+cy+'H'+(cx+mark)+'M'+cx+' '+(cy-mark)+'V'+(cy+mark)+'" stroke="#9aa9c2" stroke-width="'+u+'" fill="none"/>' :
-    (polygon?p.points.map((_,i)=>i):[0,3]).map(i =>
+  const dimensions=p.kind==='circle'?dimension({x:bounds(p.points).left,y:bounds(p.points).top},{x:bounds(p.points).right,y:bounds(p.points).top},u,1,15): (polygon?(p.points.length<=24?p.points.map((_,i)=>i):[]):[0,3]).map(i =>
     dimension(p.points[i],p.points[(i+1)%p.points.length],u,winding,15,0,polygon && !exporting ? i : undefined)).join('');
   const angles=polygon && p.showAngles!==false ? p.points.map((_,i)=>angleMarkup(p.points,i,u,winding,exporting)).join('') : '';
   const handles=venueSelected && polygon ? p.points.map((point,i) =>
     '<g data-vertex="'+i+'"><circle cx="'+point.x+'" cy="'+point.y+'" r="'+17*u+'" fill="transparent"/><circle cx="'+point.x+'" cy="'+point.y+'" r="'+8*u+'" fill="#fff" stroke="#2859e9" stroke-width="'+2*u+'"/></g>').join('') : '';
-  return outline+dimensions+p.fixtures.map(f=>fixtureMarkup(f,u,!exporting && selection===f.id,exporting)).join('')+angles+planGaps(p,u,exporting)+handles;
+  const cutting=!exporting && cutAnchors?.length
+    ? (cutAnchors.length===2?'<polyline points="'+path(cutAnchors)+'" fill="none" stroke="#bd4b00" stroke-dasharray="'+6*u+' '+4*u+'" stroke-width="'+2*u+'"/>':'')+
+      cutAnchors.map(point=>'<circle cx="'+point.x+'" cy="'+point.y+'" r="'+6*u+'" fill="#bd4b00"/>').join('')
+    : '';
+  return outline+dimensions+p.fixtures.map(f=>fixtureMarkup(f,u,!exporting && selection===f.id,exporting)).join('')+angles+planGaps(p,u,exporting)+handles+cutting;
 }
 function drawPreview(u){
   const last=draw.points.at(-1), next=draw.preview;
@@ -823,13 +804,11 @@ function properties(){
     field('宽 · mm','placed-w',f.width,positive)+field('深 · mm','placed-d',f.depth,positive)+
     field('旋转 · °','placed-r',f.rotation,'type="number" step="any" required')+field('颜色','placed-c',f.color,'type="color"')+
     '</div><p class="hint">坐标以形状外接框中心为准。选中货架显示四向间距，底部「间距」可查看全场相邻货架。</p><button class="primary">应用属性</button></form>' :
-    head('场地信息')+'<div class="property-content"><p class="muted">'+(p.kind==='rect'?'矩形场地':isCircle(p)?'圆形场地 · 直径 '+number(circleDiameter(p))+' mm':'多边形场地')+'</p>'+
-    (isCircle(p)?'<form id="circle-form"><div class="fields">'+field('直径 · mm','venue-diameter',round(circleDiameter(p)),'type="number" min="1" max="1000000000" step="any" required data-testid="venue-diameter-edit"')+'</div><button class="outline" data-testid="btn-apply-diameter" style="margin:8px 0 12px">应用直径</button></form>':'')+
-    '<div class="metrics">'+
-    metric('场地面积',number(planArea(p))+' m²')+metric('已放货架',p.fixtures.length+' 件')+
+    head('场地信息')+'<div class="property-content"><p class="muted">'+(p.kind==='rect'?'矩形场地':p.kind==='circle'?'圆形场地':'多边形场地')+'</p><div class="metrics">'+
+    metric('场地面积',number(area(p.points))+' m²')+metric('已放货架',p.fixtures.length+' 件')+
     metric('外接宽度',number(b.right-b.left)+' mm')+metric('外接长度',number(b.bottom-b.top)+' mm')+
     '</div><p class="hint">'+(p.kind==='polygon'?'点击边长可改长度，点击顶点可改内角。选中场地后可拖动顶点。':'点击货架后，可拖动调整位置。')+' 选中货架显示四向间距，底部「间距」可查看全场相邻货架。</p>'+
-    '<button id="select-venue" class="outline">'+(p.kind==='polygon'?'选择场地顶点':'选择场地')+'</button></div>';
+    '<button id="select-venue" class="outline">'+(p.kind==='polygon'?'选择场地顶点':'选择场地')+'</button> <button id="add-anchor" class="outline" aria-pressed="'+addingAnchor+'">'+(addingAnchor?'取消新增锚点':'新增锚点')+'</button> <button id="cut-venue" class="outline" aria-pressed="'+!!cutAnchors+'">'+(cutAnchors?'取消裁剪':'直线裁剪')+'</button> <button id="venue-home">回到首页</button><div class="venue-rebuild"><button id="rebuild-venue" class="outline">重建场地图</button></div></div>';
   $('properties-close').onclick = () => {
     $('properties').classList.remove('open');
     if (isCompact()) return;
@@ -838,14 +817,29 @@ function properties(){
     properties();
   };
   if (!f) {
-    $('select-venue').onclick=()=>{selection='venue';$('properties').classList.remove('open');render();};
-    if ($('circle-form')) $('circle-form').onsubmit=event=>{
-      event.preventDefault();
-      const d=$('venue-diameter').valueAsNumber;
-      if (!Number.isFinite(d) || d<1 || d>1e9) return toast('请输入 1 mm 以上的有效直径');
-      const old=bounds(p.points);
-      change(()=>{p.diameter=d;p.points=circlePoints(d,old.left,old.top);});
+    $('select-venue').onclick=()=>{addingAnchor=false;cutAnchors=null;selection='venue';$('properties').classList.remove('open');properties();render();};
+    $('add-anchor').onclick=()=>{
+      if (draw) return toast('请先完成或取消当前绘制');
+      cutAnchors=null;
+      addingAnchor=!addingAnchor;
+      selection='venue';
+      $('properties').classList.remove('open');
+      properties();
+      render();
+      if (addingAnchor) toast('点击场地边线新增锚点，再拖动锚点改变轮廓');
     };
+    $('cut-venue').onclick=()=>{
+      if (draw) return toast('请先完成或取消当前绘制');
+      addingAnchor=false;
+      cutAnchors=cutAnchors?null:[];
+      selection='venue';
+      $('properties').classList.remove('open');
+      properties();
+      render();
+      if (cutAnchors) toast('在场地边线上依次点两个裁剪锚点');
+    };
+    $('rebuild-venue').onclick=()=>newVenue(true);
+    $('venue-home').onclick=()=>{location.assign(location.pathname.startsWith('/plan/')?'/':STUDIO_ORIGIN+'/');};
     return;
   }
   $('properties-form').onsubmit = event => {
@@ -859,7 +853,11 @@ function properties(){
   };
 }
 function library(){
-  $('library-list').innerHTML=state.library.map(type=>{
+  const filter=$('library-category-filter')?.value;
+  const byName=new Map(categoryModels.map(model=>[normalizeName(model.name),model]));
+  const byId=new Map(categoryModels.map(model=>['model-'+model.id,model]));
+  const entries=filter?state.library.filter(type=>((byId.get(type.modelId?'model-'+type.modelId:type.id)||byName.get(normalizeName(type.name)))?.categoryId||'-')===filter):state.library;
+  $('library-list').innerHTML=entries.map(type=>{
     const id=esc(type.id);
     const color=type.members?type.members[0].color:type.color;
     const shape=shapeOf(type), custom=shape!=='rect';
@@ -875,7 +873,7 @@ function refresh(){
   const p=plan();
   if (selection!=='venue' && !selectedFixture()) selection=null;
   $('plan-name').textContent=p.name;
-  $('plan-area').textContent=number(planArea(p))+' m²';
+  $('plan-area').textContent=number(area(p.points))+' m²';
   $('grid-btn').setAttribute('aria-pressed',p.grid);
   $('snap-btn').setAttribute('aria-pressed',p.snap);
   $('btn-toggle-gaps').setAttribute('aria-pressed',p.showGaps===true);
@@ -928,13 +926,16 @@ const shapes={
 };
 function activate(p){
   state.active=p.id;
+  addingAnchor=false;
+  cutAnchors=null;
   selection=null;
   draw=null;
   $('properties').classList.remove('open');
 }
-function addPlan(name,points,kind,diameter){
+function addPlan(name,points,kind){
   normalize(points);
-  const p=createPlan(name,points,kind,diameter);
+  const p=createPlan(name,points,kind);
+  p.draft=true;
   change(()=>{state.plans.push(p);activate(p);},true);
 }
 function vertexEditor(table,prefix,limit,onUpdate=()=>{}){
@@ -997,15 +998,29 @@ function vertexEditor(table,prefix,limit,onUpdate=()=>{}){
   }
   return {coordinates,appendRow,updateMeasures};
 }
-function newVenue(){
+function rebuildVenue(points,kind){
+  const p=plan();
+  normalize(points);
+  change(()=>{
+    p.points=points;
+    p.kind=kind;
+    p.showAngles=kind==='polygon' && points.length<=24;
+    addingAnchor=false;
+    cutAnchors=null;
+    selection=null;
+    $('properties').classList.remove('open');
+  },true);
+  toast('场地图已重建，可撤销');
+}
+function newVenue(rebuild=false){
+  rebuild=rebuild===true;
   if (draw) return toast('请先完成或取消当前绘制');
-  modal('建立新场地','<form id="venue-form"><div class="modal-body"><div class="tabs"><button type="button" id="tab-rect" class="active" data-testid="tab-rect">矩形</button><button type="button" id="tab-circle" data-testid="tab-circle">圆形</button><button type="button" id="tab-poly" data-testid="tab-polygon">多边形</button></div>'+
-    field('场地名称','venue-name','新卖场','maxlength="100" required data-testid="venue-name"')+
-    '<div id="rect-fields" class="fields">'+field('宽 · mm','venue-width',9000,positive+' data-testid="venue-width"')+field('长 · mm','venue-length',14000,positive+' data-testid="venue-length"')+'</div>'+
-    '<div id="circle-fields" class="fields" hidden>'+field('直径 · mm','venue-diameter',9000,'type="number" min="1" max="1000000000" step="any" required data-testid="venue-diameter" disabled')+'</div>'+
-    '<p id="circle-hint" class="hint" hidden>圆形场地按直径建立，面积按 π·r² 计算；货架摆放方式与矩形场地相同。</p>'+
+  const current=plan(), box=bounds(current.points);
+  modal(rebuild?'重建场地图':'建立新场地','<form id="venue-form"><div class="modal-body"><div class="tabs"><button type="button" id="tab-rect" class="active">矩形</button><button type="button" id="tab-circle">圆形</button><button type="button" id="tab-poly" data-testid="tab-polygon">多边形</button></div>'+
+    (rebuild?'<p class="hint">重新绘制当前方案的场地边界。已摆放的货架会留在原位置。</p>':field('场地名称','venue-name','新卖场','maxlength="100" required data-testid="venue-name"'))+
+    '<div id="circle-fields" hidden>'+field('直径 · mm','venue-diameter',rebuild?Math.round(box.right-box.left):4000,positive)+'</div><div id="rect-fields" class="fields">'+field('宽 · mm','venue-width',rebuild?Math.round(box.right-box.left):9000,positive+' data-testid="venue-width"')+field('长 · mm','venue-length',rebuild?Math.round(box.bottom-box.top):14000,positive+' data-testid="venue-length"')+'</div>'+
     '<div id="poly-fields" hidden><p class="hint">按边界顺序输入坐标，或在画布上点选顶点。</p><div class="row-actions"><button type="button" id="shape-l" class="outline">L形</button><button type="button" id="shape-t" class="outline">凸形</button><button type="button" id="draw-start" class="outline">在画布上绘制</button></div><div class="vertex-scroll"><table class="vertex-table"><thead><tr><th>顶点 X</th><th>Y</th><th>边长 mm</th><th>内角 °</th><th></th></tr></thead><tbody id="vertex-rows"></tbody></table></div><button type="button" id="add-vertex">'+icon('plus')+'添加顶点</button></div></div>'+
-    foot('<button type="submit" class="primary" data-testid="btn-create-venue">建立场地</button>')+'</form>');
+    foot('<button type="submit" class="primary" data-testid="btn-create-venue">'+(rebuild?'确认重建':'建立场地')+'</button>')+'</form>');
   let kind='rect';
   const {coordinates,appendRow,updateMeasures}=vertexEditor($('vertex-rows'),'vertex',500);
   function applyShape(shape){
@@ -1013,21 +1028,21 @@ function newVenue(){
     shape.forEach(([x,y])=>appendRow(x,y));
     updateMeasures();
   }
-  applyShape(shapes.L);
+  applyShape(rebuild && current.kind==='polygon'?current.points.map(({x,y})=>[x,y]):shapes.L);
   function tab(next){
     kind=next;
-    const polygon=kind==='polygon', circle=kind==='circle';
-    $('rect-fields').hidden=polygon||circle;
-    $('circle-fields').hidden=!circle;
-    $('circle-hint').hidden=!circle;
+    const polygon=kind==='polygon';
+    $('rect-fields').hidden=kind!=='rect';
+    $('circle-fields').hidden=kind!=='circle';
+    $('venue-diameter').disabled=kind!=='circle';
     $('poly-fields').hidden=!polygon;
-    $('venue-width').disabled=polygon||circle;
-    $('venue-length').disabled=polygon||circle;
-    $('venue-diameter').disabled=!circle;
+    $('venue-width').disabled=kind!=='rect';
+    $('venue-length').disabled=kind!=='rect';
     $('tab-rect').classList.toggle('active',kind==='rect');
-    $('tab-circle').classList.toggle('active',circle);
+    $('tab-circle').classList.toggle('active',kind==='circle');
     $('tab-poly').classList.toggle('active',polygon);
   }
+  tab(rebuild?current.kind:'rect');
   $('tab-rect').onclick=()=>tab('rect');
   $('tab-circle').onclick=()=>tab('circle');
   $('tab-poly').onclick=()=>tab('polygon');
@@ -1035,11 +1050,11 @@ function newVenue(){
   $('shape-t').onclick=()=>applyShape(shapes.T);
   $('add-vertex').onclick=()=>{appendRow();updateMeasures();};
   $('draw-start').onclick=()=>{
-    const name=$('venue-name').value.trim();
+    const name=rebuild?current.name:$('venue-name').value.trim();
     if (!name) return toast('请输入场地名称');
     $('draw-length').value='';
     $('draw-angle').value='';
-    draw={name,points:[],width:9000,length:9000,savedCamera:{...camera}};
+    draw={name,rebuild,points:[],width:9000,length:9000,savedCamera:{...camera}};
     $('library-panel').classList.remove('open');
     $('properties').classList.remove('open');
     dialog.close();
@@ -1049,15 +1064,14 @@ function newVenue(){
   };
   $('venue-form').onsubmit=event=>{
     event.preventDefault();
-    const name=$('venue-name').value.trim();
+    const name=rebuild?current.name:$('venue-name').value.trim();
     if (!name) return toast('请输入场地名称');
-    const diameter=kind==='circle' ? $('venue-diameter').valueAsNumber : undefined;
-    if (kind==='circle' && !(Number.isFinite(diameter) && diameter>=1 && diameter<=1e9)) return toast('请输入 1 mm 以上的有效直径');
-    const points=kind==='rect' ? rectangle($('venue-width').valueAsNumber,$('venue-length').valueAsNumber) :
-      kind==='circle' ? circlePoints(diameter) : coordinates();
+    const radius=$('venue-diameter').valueAsNumber/2;
+    const points=kind==='circle'?Array.from({length:64},(_,i)=>({x:radius*Math.cos(i*Math.PI/32),y:radius*Math.sin(i*Math.PI/32)})):kind==='rect' ? rectangle($('venue-width').valueAsNumber,$('venue-length').valueAsNumber) : coordinates();
     if (!points.every(p=>[p.x,p.y].every(n=>Number.isFinite(n)&&Math.abs(n)<=1e9)) || !validPolygon(points)) return toast('请输入有效坐标，边线不能交叉');
     dialog.close();
-    addPlan(name,points,kind,diameter);
+    if (rebuild) rebuildVenue(points,kind);
+    else addPlan(name,points,kind);
   };
 }
 function typeOptions(labels,prefix,active){
@@ -1259,11 +1273,8 @@ function offsetToFreeSpot(entries){
     box.right+x<=other.left+snapEpsilon || box.left+x>=other.right-snapEpsilon ||
     box.bottom+y<=other.top+snapEpsilon || box.top+y>=other.bottom-snapEpsilon);
   if (free(0,0)) return;
-  const circle=isCircle(p), cr=(venue.right-venue.left)/2, ccx=venue.left+cr, ccy=venue.top+cr;
-  const inCircle=(x,y)=>Math.hypot(x-ccx,y-ccy)<=cr+snapEpsilon;
   const inside=(x,y)=>box.left+x>=venue.left && box.right+x<=venue.right &&
-    box.top+y>=venue.top && box.bottom+y<=venue.bottom &&
-    (!circle || [[box.left,box.top],[box.right,box.top],[box.left,box.bottom],[box.right,box.bottom]].every(([px,py])=>inCircle(px+x,py+y)));
+    box.top+y>=venue.top && box.bottom+y<=venue.bottom;
   const step=Math.max(150,Math.ceil(Math.max(box.right-box.left,box.bottom-box.top)/16));
   let fallback;
   function move(x,y){
@@ -1299,9 +1310,29 @@ function place(id){
   });
   $('library-panel').classList.remove('open');
 }
+function savePlan(){
+  if (draw) return toast('请先完成或取消当前绘制');
+  const p=plan();
+  modal('保存方案','<form id="save-plan-form"><div class="modal-body">'+field('方案名称','save-plan-name',p.name,'required maxlength="100"')+'</div>'+foot('<button class="primary">保存</button>')+'</form>');
+  $('save-plan-form').onsubmit=event=>{
+    event.preventDefault();
+    const name=$('save-plan-name').value.trim();
+    if (!name) return toast('请输入方案名称');
+    const previous={...p};
+    Object.assign(p,{name,draft:false,savedAt:Date.now()});
+    if (!save()) {
+      Object.assign(p,{name:previous.name,draft:previous.draft,savedAt:previous.savedAt});
+      return toast('本机保存失败，请导出备份');
+    }
+    dialog.close();
+    refresh();
+    toast('已保存到方案');
+  };
+}
 function planList(){
   if (draw) return toast('请先完成或取消当前绘制');
-  modal('方案管理','<div class="modal-body">'+state.plans.map(p=>'<div class="plan-row" data-plan="'+p.id+'"><button data-op="open" class="'+(state.active===p.id?'outline':'')+'">'+esc(p.name)+'</button><button data-op="rename" aria-label="重命名" title="重命名">'+icon('edit')+'</button><button data-op="copy" aria-label="复制" title="复制">'+icon('copy')+'</button><button data-op="delete" aria-label="删除" title="删除">'+icon('trash')+'</button></div>').join('')+'</div>',
+  const saved=state.plans.filter(p=>!p.draft).reverse().sort((a,b)=>(b.savedAt||0)-(a.savedAt||0));
+  modal('方案管理','<div class="modal-body plan-list" tabindex="0" aria-label="已保存的方案">'+(saved.map(p=>'<div class="plan-row" data-plan="'+p.id+'"><button data-op="open" class="'+(state.active===p.id?'outline':'')+'">'+esc(p.name)+'</button><button data-op="rename" aria-label="重命名" title="重命名">'+icon('edit')+'</button><button data-op="copy" aria-label="复制" title="复制">'+icon('copy')+'</button><button data-op="delete" aria-label="删除" title="删除">'+icon('trash')+'</button></div>').join('')||'<p class="muted">还没有已保存的方案</p>')+'</div>',
     foot('<button id="plans-new" class="primary">'+icon('plus')+'新建场地</button>'));
   $('plans-new').onclick=newVenue;
   for (const row of dialog.querySelectorAll('.plan-row')) row.onclick=event=>{
@@ -1330,7 +1361,7 @@ function planList(){
         const active=state.active===p.id;
         change(()=>{
           state.plans=state.plans.filter(entry=>entry.id!==p.id);
-          if (!state.plans.length) state.plans.push(createPlan('新卖场',rectangle(9000,14000),'rect'));
+          if (!state.plans.length) state.plans.push({...createPlan('新卖场',rectangle(9000,14000),'rect'),draft:true});
           if (active) activate(state.plans[0]);
         },active);
         planList();
@@ -1376,7 +1407,7 @@ svg.addEventListener('pointerdown',event=>{
   const node=touchPan ? undefined : vertex===undefined ? fixture : plan().points[Number(vertex)];
   gesture={
     tapItem:touchPan?fixture.id:undefined,
-    kind:draw?'draw':node?'move':'pan', point, start:world(point),
+    kind:draw?'draw':node && !cutAnchors?'move':'pan', point, start:world(point),
     origin:node?{x:node.x,y:node.y}:{x:camera.x,y:camera.y},
     vertex, edge, angle, item, node, venue:!!target.closest('[data-venue]'),
     first:target.dataset.drawPoint==='0', moved:false
@@ -1449,11 +1480,12 @@ svg.addEventListener('pointermove',event=>{
 });
 function closeDraw(){
   if (!draw || !validPolygon(draw.points)) return toast('至少需要 3 个顶点，边线不能交叉');
-  const {name,points}=draw;
+  const {name,points,rebuild}=draw;
   snapGuides={};
   draw=null;
   $('draw-bar').hidden=true;
-  addPlan(name,points,'polygon');
+  if (rebuild) rebuildVenue(points,'polygon');
+  else addPlan(name,points,'polygon');
 }
 function endPointer(event){
   if (!pointers.has(event.pointerId)) return;
@@ -1486,6 +1518,36 @@ function endPointer(event){
         closeDraw();
       } else {
         appendDrawPoint(drawTapPoint(g.start).position);
+      }
+    } else if (cutAnchors) {
+      const p=plan();
+      if (cutAnchors.length<2) {
+        const anchor=nearestBoundaryPoint(p.points,g.start,22/camera.scale)?.point;
+        if (!anchor || cutAnchors.some(point=>distance(point,anchor)<.001)) return toast('请在边线上选两个不同的锚点');
+        cutAnchors.push(anchor);
+        if (cutAnchors.length===2) toast('点击场地内要保留的一侧');
+      } else {
+        if (!g.venue) return toast('请点击场地内要保留的一侧');
+        const points=clipVenue(p.points,...cutAnchors,g.start);
+        if (!points) return toast('无法按此直线裁剪，请重选两个锚点');
+        cutAnchors=null;
+        change(()=>{
+          p.points=points;
+          p.kind='polygon';
+          p.showAngles=points.length<=24;
+          const {left,top}=normalize(points,p.fixtures);
+          camera.x-=left;
+          camera.y-=top;
+        });
+        toast('裁剪完成，可撤销');
+      }
+    } else if (addingAnchor) {
+      const p=plan(),points=insertBoundaryAnchor(p.points,g.start,22/camera.scale);
+      if (!points) { toast('请点击边线中间，避开已有锚点'); }
+      else {
+        addingAnchor=false;
+        change(()=>{p.points=points;p.kind='polygon';if(points.length>24)p.showAngles=false;selection='venue';});
+        toast('已新增锚点，可拖动调整场地边界');
       }
     } else if (g.vertex!==undefined || g.angle!==undefined) {
       geometryEditor(Number(g.vertex??g.angle),false);
@@ -1592,6 +1654,7 @@ function cleanType(type){
   const shape=type.shape===undefined?'rect':type.shape;
   const width=finite(type.width,.001),depth=finite(type.depth,.001);
   const entry={id:uid(),name:cleanName(type.name),width,depth,color};
+  if (typeof type.modelId==='string' && /^[a-f0-9-]{36}$/i.test(type.modelId)) entry.modelId=type.modelId;
   if (!Object.hasOwn(shapeNames,shape)) throw Error();
   if (type.shape!==undefined) entry.shape=shape;
   if (shape==='triangle') {
@@ -1647,12 +1710,9 @@ function cleanPlan(entry){
   if (!validPolygon(points)) throw Error();
   const b=bounds(points);
   const rect=rectangle(b.right-b.left,b.bottom-b.top);
-  const diameter=Number(entry.diameter);
-  const kind=entry.kind==='rect' && points.length===4 && rect.every(c=>points.some(p=>c.x+b.left===p.x && c.y+b.top===p.y))?'rect':
-    entry.kind==='circle' && diameter>=1 && diameter<=1e9 ? 'circle' : 'polygon';
+  const kind=entry.kind==='rect' && points.length===4 && rect.every(c=>points.some(p=>c.x+b.left===p.x && c.y+b.top===p.y))?'rect':entry.kind==='circle' && points.length===64 && Math.abs((b.right-b.left)-(b.bottom-b.top))<.01?'circle':'polygon';
   if (kind==='rect') points=rect.map(p=>({x:p.x+b.left,y:p.y+b.top}));
-  if (kind==='circle') points=circlePoints(diameter,b.left,b.top);
-  const p=createPlan(cleanName(entry.name),points,kind,diameter);
+  const p=createPlan(cleanName(entry.name),points,kind);
   p.fixtures=entry.fixtures.map(f=>({...cleanType(f),x:finite(f.x),y:finite(f.y),rotation:finite(f.rotation??0)%360}));
   normalize(points,p.fixtures);
   p.grid=entry.grid!==false;
@@ -1718,16 +1778,17 @@ async function readFile(input,libraryOnly){
   }
 }
 // ---- 建模设计（卖场设计工作台）联动 ----
-const STUDIO_ORIGIN='https://studio.43-160-244-25.sslip.io';
+const STUDIO_ORIGIN='https://studio.nearbr.com';
 const normalizeName=value=>String(value??'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
 function studioPayload(p,libraryEntries){
   const fixtures=p.fixtures.map(f=>({
     name:f.name,width:f.width,depth:f.depth,x:round(f.x),y:round(f.y),rotation:round(((f.rotation%360)+360)%360),color:f.color,
+    ...(f.modelId ? {modelId:f.modelId} : {}),
     ...(f.shape && f.shape!=='rect' ? {shape:f.shape} : {}),
     ...(f.shape==='triangle' ? {variant:f.variant} : {}),
     ...(f.shape==='polygon' ? {points:f.points.map(({x,y})=>({x,y}))} : {})
   }));
-  return {version:1,source:'floor-plan',plan:{name:p.name,kind:p.kind,...(isCircle(p)?{diameter:circleDiameter(p)}:{}),points:p.points.map(({x,y})=>({x,y})),fixtures},library:libraryEntries};
+  return {version:1,source:'floor-plan',plan:{name:p.name,kind:p.kind,points:p.points.map(({x,y})=>({x,y})),fixtures},library:libraryEntries};
 }
 function base64url(text){
   const bytes=new TextEncoder().encode(text);
@@ -1738,16 +1799,18 @@ function base64url(text){
 function missingModelEntries(models,libraryEntries){
   const known=new Set(libraryEntries.map(type=>normalizeName(type.name)));
   const added=[];
+  const ids=new Set(libraryEntries.map(type=>type.id));
   for (const model of models) {
     const key=normalizeName(model.name);
-    if (!key || known.has(key) || !(model.width>0) || !(model.depth>0)) continue;
+    if (!key || ids.has('model-'+model.id) || (!model.categoryId && known.has(key)) || !(model.width>0) || !(model.depth>0)) continue;
     known.add(key);
-    added.push({id:'model-'+model.id,name:String(model.name).slice(0,60),width:Math.round(model.width),depth:Math.round(model.depth),color:colors[(libraryEntries.length+added.length)%colors.length]});
+    added.push({id:'model-'+model.id,modelId:model.id,name:String(model.name).slice(0,60),width:Math.round(model.width),depth:Math.round(model.depth),color:colors[(libraryEntries.length+added.length)%colors.length]});
   }
   return added;
 }
 $('new-btn').onclick=newVenue;
 $('plans-btn').onclick=planList;
+$('save-plan-btn').onclick=savePlan;
 $('export-btn').onclick=exportMenu;
 $('import-btn').onclick=()=>draw?toast('请先完成或取消当前绘制'):$('plan-file').click();
 $('plan-file').onchange=()=>readFile($('plan-file'),false);
@@ -1756,14 +1819,6 @@ $('library-file').onchange=()=>readFile($('library-file'),true);
 $('export-library').onclick=()=>jsonDownload(state.library,'卖场货架库');
 $('add-type').onclick=()=>typeEditor();
 $('add-group').onclick=()=>groupEditor();
-$('restore-library').onclick=()=>{
-  if (!confirm('恢复缺少的默认货架？')) return;
-  const missing=defaultLibrary().filter(entry=>!state.library.some(type=>
-    type.id===entry.id || sameLibraryEntry(type,entry)));
-  if (!missing.length) return toast('默认货架已齐全');
-  change(()=>state.library.push(...missing));
-  toast('已恢复 '+missing.length+' 项默认货架');
-};
 $('library-list').onclick=event=>{
   const button=event.target.closest('button');
   if (!button) return;
@@ -1846,6 +1901,7 @@ $('draw-cancel').onclick=()=>{
 };
 document.addEventListener('keydown',event=>{
   if (dialog.open || event.target.matches('input,select,textarea')) return;
+  if (event.key==='Escape' && (addingAnchor || cutAnchors)) {addingAnchor=false;cutAnchors=null;properties();render();}
   if ((event.ctrlKey || event.metaKey) && ['z','y'].includes(event.key.toLowerCase())) {
     event.preventDefault();
     if (event.shiftKey || event.key.toLowerCase()==='y') history(future,past);
@@ -1899,20 +1955,63 @@ async function sendToStudio(button){
     button.disabled=false;
   }
 }
+async function loadCategories(){
+  const response=await fetchWithTimeout('/api/model-categories',{cache:'no-store'});
+  if (!response.ok) throw new Error('无法读取分类');
+  categories=await response.json();
+  const select=$('library-category-filter'), active=select.value;
+  select.replaceChildren(new Option('全部国家',''),new Option('未分国家','-'),...categories.map(c=>new Option(c.name,c.id)));
+  if ([...select.options].some(option=>option.value===active)) select.value=active;
+}
+async function createCategory(){
+  if (await detectStudio()!=='') return toast('请在卖场设计工作台中新增国家');
+  modal('新增国家','<form id="category-form"><div class="modal-body">'+field('国家名称','category-name','','required maxlength="60"')+'</div>'+foot('<button class="primary">保存分类</button>')+'</form>');
+  $('category-form').onsubmit=async event=>{
+    event.preventDefault();
+    const name=$('category-name').value.trim();
+    if (!name) return toast('请输入分类名称');
+    const button=event.submitter;
+    if (button) button.disabled=true;
+    try {
+      const res=await fetchWithTimeout('/api/model-categories',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});
+      const category=await res.json();
+      if (!res.ok) return toast(category.message||'新增分类失败');
+      categoryChannel?.postMessage('changed');
+      await loadCategories();
+      $('library-category-filter').value=category.id;
+      dialog.close();
+      library();
+      toast('已新增国家');
+    } catch { toast('无法同步分类，请检查连接'); }
+    finally { if (button) button.disabled=false; }
+  };
+}
 async function syncModelLibrary(manual){
   try {
     const base=await detectStudio();
     if (base!=='') { if (manual) toast('只有在卖场设计工作台网站里才能同步模型库'); return; }
     const res=await fetchWithTimeout('/api/models?kind=fixture',{cache:'no-store'});
     if (!res.ok) throw new Error();
-    const added=missingModelEntries(await res.json(),state.library);
-    if (added.length) change(()=>state.library.push(...added));
+    categoryModels=await res.json();
+    const activeIds=new Set(categoryModels.map(model=>'model-'+model.id));
+    const library=state.library.filter(type=>!String(type.id).startsWith('model-')||activeIds.has(type.id));
+    const added=missingModelEntries(categoryModels,library);
+    if (added.length || library.length!==state.library.length) change(()=>{state.library=[...library,...added];});
+    await loadCategories().catch(()=>{});
+    library();
     if (manual || added.length) toast(added.length?'已从模型库同步 '+added.length+' 个货架':'货架库已包含模型库里的全部模型');
   } catch {
     if (manual) toast('同步模型库失败，请检查网络');
   }
 }
 $('sync-library').onclick=()=>syncModelLibrary(true);
+$('add-category').onclick=createCategory;
+$('library-category-filter').onchange=library;
+if (typeof BroadcastChannel==='function') {
+  categoryChannel=new BroadcastChannel('studio-model-categories');
+  categoryChannel.onmessage=()=>syncModelLibrary(false);
+}
+window.addEventListener('focus',()=>syncModelLibrary(false));
 // ---- 手机端：底部抽屉、菜单、遮罩 ----
 const sheets=[$('library-panel'),$('properties')];
 function syncSheets(opened){
@@ -1955,4 +2054,4 @@ detectStudio().then(base=>{
   $('sync-library').hidden=false;
   syncModelLibrary(false);
 });
-if (presetsMigrated) { save(); toast('货架预设已更新为新版（名称和尺寸与建模设计一致），已保存的方案不受影响'); }
+if (presetsMigrated) { save(); toast('已移除旧的内置货架预设'); }

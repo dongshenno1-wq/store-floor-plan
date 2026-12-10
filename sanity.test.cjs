@@ -35,20 +35,9 @@ const imported=cleanLibrary([{name:'组合',members:[{...poly,offsetX:0,offsetY:
 eq(imported[0].members.map(shapeOf),['polygon','triangle']);
 eq(cleanType(parseCSV('name,width,depth,color,shape,variant,points\\n桌,500,400,#abc,triangle,right,bad')[0]).variant,'right');
 
-// 新版货架预设：能通过库校验，名称唯一，组合尺寸/偏移正确
-const lib=defaultLibrary();
-cleanLibrary(JSON.parse(JSON.stringify(lib)));
-assert.equal(new Set(lib.map(entry=>entry.name)).size,lib.length);
-const names=lib.map(entry=>entry.name);
-for (const need of ['白T流水台-后桌','白T流水台-前桌','速干单杆','速干双杆','白t花车','包包rk花车','包包dwd花车','zaag展台','zaag转角','白T流水台 1组','白T流水台 2组','单杆','双杆','三层架','三层架-空','包包三层架','包包流水台','包包流水台亚庇','收银台','试衣间','灯箱']) assert.ok(names.includes(need),need);
-for (const gone of ['流水台1组','流水台2组','流水台3组','流水台后桌','流水台前桌','花车','单杆-速干','双杆-速干','ZaaG饰品台']) assert.ok(!names.includes(gone),gone);
-const cornerPreset=lib.find(entry=>entry.name==='zaag转角');
-close(cornerPreset.width,848.5); close(cornerPreset.depth,601);
-const set1=lib.find(entry=>entry.name==='白T流水台 1组').members;
-close(set1.find(m=>m.name.endsWith('前桌')).offsetY-set1.find(m=>m.name.endsWith('后桌')).offsetY,347.5);
-const set2=lib.find(entry=>entry.name==='白T流水台 2组').members;
-eq(set2.filter(m=>m.name.endsWith('后桌')).map(m=>m.offsetX),[-585,585]);
-eq(set2.filter(m=>m.name.endsWith('前桌')).map(m=>m.offsetX),[-485,485]);
+// 新浏览器从空货架库开始。
+eq(state.library,[]);
+eq(plan().fixtures,[]);
 const p=plan();
 p.points=rectangle(8000,8000);
 p.fixtures=[];
@@ -121,26 +110,5 @@ assert.equal(normalizeName('ＺａａＧ饰品台'),normalizeName('zaag饰品台
 const synced=missingModelEntries([{id:'a',name:'三层架',width:1200,depth:400},{id:'b',name:'收银台',width:800,depth:400},{id:'c',name:'无尺寸'}],[{name:' 三层架 '}]);
 assert.equal(synced.length,1);
 assert.equal(synced[0].name,'收银台');
-
-// 圆形场地
-const cpts=circlePoints(9000);
-assert.equal(cpts.length,120);
-assert.ok(validPolygon(cpts));
-close(bounds(cpts).left,0);close(bounds(cpts).top,0);close(bounds(cpts).right,9000);close(bounds(cpts).bottom,9000);
-const cp=createPlan('圆',cpts,'circle',9000);
-eq([cp.kind,cp.diameter],['circle',9000]);
-close(planArea(cp),Math.PI*4.5*4.5);
-assert.ok(Math.abs(planArea(cp)-area(cpts))/planArea(cp)<.001);
-assert.match(planMarkup(cp,1,false),/<circle data-venue="true"[^>]*r="4500"/);
-assert.match(planMarkup(cp,1,true),/Ø 9,?000 mm/);
-assert.match(planMarkup(cp,1,false),/Ø 9,?000 mm/);
-const cimp=cleanPlan(JSON.parse(JSON.stringify({...cp,fixtures:[{...fixture(preset('p-shelf'),4500,4500)}]})));
-eq([cimp.kind,cimp.diameter,cimp.points.length],['circle',9000,120]);
-const bad=cleanPlan({...JSON.parse(JSON.stringify(cp)),diameter:-3,fixtures:[]});
-assert.equal(bad.kind,'polygon');
-const oldRect=cleanPlan({name:'旧',kind:'rect',points:[{x:0,y:0},{x:5000,y:0},{x:5000,y:3000},{x:0,y:3000}],fixtures:[]});
-eq([oldRect.kind,oldRect.diameter,planArea(oldRect)],['rect',undefined,15]);
-assert.equal(studioPayload(cp,state.library).plan.kind,'circle');
-assert.equal(studioPayload(cp,state.library).plan.points.length,120);
 console.log('Geometry, imports, snapping, gap rendering, and vertex editing passed.');
 `, {document,assert,console,localStorage:{getItem:()=>null},crypto:require('node:crypto').webcrypto});

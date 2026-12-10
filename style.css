@@ -243,3 +243,10 @@ dialog::backdrop{background:#16274764}
 .library-footer{flex-wrap:wrap;gap:6px}
 .library-footer [hidden]{display:none}
 .modal-foot button.studio{background:#0f8a63;border-color:#0f8a63}
+
+.library-category{padding:0 12px 8px;display:block}
+.library-category select{width:100%}
+#add-category{padding-inline:7px;white-space:nowrap}
+.plan-list{max-height:min(460px,calc(100dvh - 170px));overflow-y:auto;overscroll-behavior:contain}
+
+.venue-rebuild{margin-top:6px}
